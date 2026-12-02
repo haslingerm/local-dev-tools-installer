@@ -48,6 +48,7 @@ jobs:
           dotnet publish DevToolsManager.App/DevToolsManager.App.csproj \
             /p:PublishProfile=linux-x64 \
             /p:PublishSingleFile=true \
+            /p:Version=${{ steps.ver.outputs.value }} \
             -c Release \
             --no-restore
 
@@ -56,6 +57,7 @@ jobs:
           dotnet publish DevToolsManager.App/DevToolsManager.App.csproj \
             /p:PublishProfile=win-x64 \
             /p:PublishSingleFile=true \
+            /p:Version=${{ steps.ver.outputs.value }} \
             -c Release \
             --no-restore
 
