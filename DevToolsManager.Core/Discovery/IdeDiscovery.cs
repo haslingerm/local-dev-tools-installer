@@ -15,9 +15,9 @@ public sealed class IdeDiscovery
 
     public IdeDiscovery(IPlatformIntegration platform) => _platform = platform;
 
-    public IReadOnlyList<IdeInfo> Scan(JetBrainsProduct product, string? activeVersion = null)
+    public IReadOnlyList<IdeInfo> Scan(IdeProduct product, string? activeVersion = null)
     {
-        var slug = JetBrainsProductInfo.Slug(product);
+        var slug = IdeProductInfo.Slug(product);
         var productRoot = Path.Combine(_platform.IdeInstallRoot, slug);
         if (!Directory.Exists(productRoot))
         {

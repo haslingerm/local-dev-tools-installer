@@ -70,6 +70,32 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         return ValueTask.CompletedTask;
     }
 
+    public ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    {
+        using var envKey = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
+            ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
+
+        var currentPath = (string?)envKey.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        if (!PathSafety.PathListContains(currentPath, directory, ';'))
+        {
+            envKey.SetValue(
+                "Path",
+                string.IsNullOrEmpty(currentPath) ? directory : $"{directory};{currentPath}",
+                RegistryValueKind.ExpandString);
+            BroadcastSettingChange();
+        }
+
+        var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (!PathSafety.PathListContains(procPath, directory, ';'))
+        {
+            Environment.SetEnvironmentVariable(
+                "PATH",
+                string.IsNullOrEmpty(procPath) ? directory : $"{directory};{procPath}");
+        }
+
+        return ValueTask.CompletedTask;
+    }
+
     public async ValueTask CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
     {
         var fullTarget = Path.GetFullPath(targetPath);

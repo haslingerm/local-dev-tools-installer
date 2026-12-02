@@ -55,6 +55,11 @@
         "resolved": "6.0.0",
         "contentHash": "UcSjPsst+DfAdJGVDsu346FX0ci0ah+lw3WRtn18NUwEqRt70HaOQ7lI72vy3+1LxtqI3T5GWwV39rQSrCzAeg=="
       },
+      "Microsoft.Extensions.DependencyInjection": {
+        "type": "Transitive",
+        "resolved": "11.0.0",
+        "contentHash": "KygQMITBDDPXw7+AAgdwQvVAaTXuDsc1iCAuvhO73ERxKX+d92cdbgZmpoYF7DIUq2hfs/yO2KD87uIreRy3MA=="
+      },
       "Microsoft.Testing.Extensions.Telemetry": {
         "type": "Transitive",
         "resolved": "2.5.2",
@@ -166,6 +171,13 @@
         "dependencies": {
           "xunit.v3.extensibility.core": "[4.0.3]",
           "xunit.v3.runner.common": "[4.0.3]"
+        }
+      },
+      "devtoolsmanager.cli": {
+        "type": "Project",
+        "dependencies": {
+          "DevToolsManager.Core": "[0.10.0, )",
+          "Microsoft.Extensions.DependencyInjection": "[11.0.0, )"
         }
       },
       "devtoolsmanager.core": {

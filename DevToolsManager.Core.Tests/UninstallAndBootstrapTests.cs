@@ -21,7 +21,7 @@ public sealed class UninstallAndBootstrapTests
         var uninstaller = new IdeUninstaller(platform, new IdeDiscovery(platform), state);
 
         var outcome = await uninstaller.UninstallAsync(
-            new IdeInfo(JetBrainsProduct.Rider, "2026.2", Path.GetDirectoryName(activeRoot)!, true),
+            new IdeInfo(IdeProduct.Rider, "2026.2", Path.GetDirectoryName(activeRoot)!, true),
             TestContext.Current.CancellationToken);
 
         var newActive = outcome switch
@@ -47,7 +47,7 @@ public sealed class UninstallAndBootstrapTests
         var uninstaller = new IdeUninstaller(platform, new IdeDiscovery(platform), state);
 
         var outcome = await uninstaller.UninstallAsync(
-            new IdeInfo(JetBrainsProduct.Rider, "2026.2", Path.GetDirectoryName(root)!, true),
+            new IdeInfo(IdeProduct.Rider, "2026.2", Path.GetDirectoryName(root)!, true),
             TestContext.Current.CancellationToken);
 
         var cleared = outcome switch

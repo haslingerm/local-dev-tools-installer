@@ -41,11 +41,16 @@ public sealed partial class JetBrainsCatalogClient
     /// Releases without a download for the current RID are skipped.
     /// </summary>
     public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
-        JetBrainsProduct product,
+        IdeProduct product,
         bool latestOnly = false,
         CancellationToken ct = default)
     {
-        var code = JetBrainsProductInfo.Code(product);
+        if (IdeProductInfo.Family(product) != IdeFamily.JetBrains)
+        {
+            throw new ArgumentException($"{product} is not a JetBrains product.", nameof(product));
+        }
+
+        var code = IdeProductInfo.Code(product);
         var url = string.Format(CultureInfo.InvariantCulture, EndpointFormat, code);
         if (latestOnly)
         {

@@ -1,0 +1,301 @@
+using System.Text.RegularExpressions;
+using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Pi;
+using DevToolsManager.Core.Setup;
+using DevToolsManager.Core.VsCode;
+
+namespace DevToolsManager.Cli;
+
+/// <summary>
+/// Parses the process arguments. Options accept both <c>--name value</c> and <c>--name=value</c>;
+/// product options take an optional version (<c>--rider</c>, <c>--rider 2026.1</c>).
+/// </summary>
+public static partial class CommandLineParser
+{
+    private const string Redacted = "***";
+
+    private static readonly Dictionary<string, IdeProduct> ProductOptions = new(StringComparer.Ordinal)
+    {
+        ["--node"] = IdeProduct.NodeJs,
+        ["--rider"] = IdeProduct.Rider,
+        ["--webstorm"] = IdeProduct.WebStorm,
+        ["--vscode"] = IdeProduct.VsCode,
+    };
+
+    private static readonly HashSet<string> SecretOptions = new(StringComparer.Ordinal) { "--pi-api-key" };
+
+    [GeneratedRegex(@"^\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]+)?$")]
+    private static partial Regex VersionRegex();
+
+    public static CliCommand Parse(IReadOnlyList<string> args, Func<string, string?>? getEnvironmentVariable = null)
+    {
+        getEnvironmentVariable ??= Environment.GetEnvironmentVariable;
+
+        if (args.Count == 0)
+        {
+            return new RunGui();
+        }
+
+        return args[0] switch
+        {
+            "-h" or "--help" or "help" or "/?" => new ShowHelp(),
+            "--version" or "version" => new ShowVersion(),
+            "status" => args.Count == 1 ? new ShowStatus() : new CliError("'status' takes no options."),
+            "setup" => ParseSetup(args, getEnvironmentVariable),
+            _ => new CliError($"Unknown command '{args[0]}'. Run 'DevToolsManager --help' for usage."),
+        };
+    }
+
+    private static CliCommand ParseSetup(IReadOnlyList<string> args, Func<string, string?> getEnv)
+    {
+        VersionRequest? dotnet = null;
+        VersionRequest? pi = null;
+        var products = new Dictionary<IdeProduct, VersionRequest>();
+        var extensions = new List<ExtensionSource>();
+        string? vsCodeCli = null;
+        string? piBaseUrl = null;
+        string? piApiKey = null;
+        string? piModel = null;
+        var piProvider = PiModelConfig.DefaultProviderId;
+        var dryRun = false;
+
+        for (var i = 1; i < args.Count; i++)
+        {
+            var token = args[i];
+            if (!token.StartsWith("--", StringComparison.Ordinal))
+            {
+                return new CliError($"Unexpected argument '{token}'.");
+            }
+
+            var eq = token.IndexOf('=');
+            var name = eq < 0 ? token : token[..eq];
+            var inline = eq < 0 ? null : token[(eq + 1)..];
+
+            // Optional value: inline, or the next token unless it is another option.
+            string? OptionalValue()
+            {
+                if (inline is not null)
+                {
+                    return inline;
+                }
+
+                if (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal))
+                {
+                    return args[++i];
+                }
+
+                return null;
+            }
+
+            string? RequiredValue() =>
+                inline ?? (i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[++i] : null);
+
+            if (name == "--dotnet" || name == "--pi" || ProductOptions.ContainsKey(name))
+            {
+                var parsed = ParseVersion(OptionalValue(), name == "--node");
+                if (!parsed.HasValue)
+                {
+                    return new CliError($"Invalid version for {name}. Use 'latest' or a version like 11, 11.0 or 11.0.100.");
+                }
+
+                if (name == "--dotnet")
+                {
+                    dotnet = parsed;
+                }
+                else if (name == "--pi")
+                {
+                    pi = parsed;
+                }
+                else
+                {
+                    products[ProductOptions[name]] = parsed.Value;
+                }
+
+                continue;
+            }
+
+            switch (name)
+            {
+                case "--dry-run":
+                {
+                    dryRun = true;
+                    break;
+                }
+                case "--vscode-extension" or "--vscode-extensions":
+                {
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError($"{name} needs an extension id (publisher.name[@version]) or a .vsix path.");
+                    }
+
+                    foreach (var item in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (!ExtensionSources.TryParse(item, out var source, out var error))
+                        {
+                            return new CliError(error);
+                        }
+
+                        extensions.Add(source);
+                    }
+
+                    break;
+                }
+                case "--vscode-cli":
+                {
+                    vsCodeCli = RequiredValue();
+                    if (vsCodeCli is null)
+                    {
+                        return new CliError("--vscode-cli needs the path of a VS Code 'code' launcher.");
+                    }
+
+                    break;
+                }
+                case "--pi-base-url":
+                {
+                    piBaseUrl = RequiredValue();
+                    if (piBaseUrl is null)
+                    {
+                        return new CliError("--pi-base-url needs a URL.");
+                    }
+
+                    break;
+                }
+                case "--pi-api-key":
+                {
+                    piApiKey = RequiredValue();
+                    if (piApiKey is null)
+                    {
+                        return new CliError("--pi-api-key needs a value.");
+                    }
+
+                    break;
+                }
+                case "--pi-api-key-env":
+                {
+                    var variable = RequiredValue();
+                    if (variable is null)
+                    {
+                        return new CliError("--pi-api-key-env needs an environment variable name.");
+                    }
+
+                    piApiKey = getEnv(variable);
+                    if (string.IsNullOrEmpty(piApiKey))
+                    {
+                        return new CliError($"Environment variable '{variable}' (from --pi-api-key-env) is not set.");
+                    }
+
+                    break;
+                }
+                case "--pi-model":
+                {
+                    piModel = RequiredValue();
+                    if (piModel is null)
+                    {
+                        return new CliError("--pi-model needs a model name.");
+                    }
+
+                    break;
+                }
+                case "--pi-provider":
+                {
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError("--pi-provider needs an id.");
+                    }
+
+                    piProvider = value;
+                    break;
+                }
+                default:
+                {
+                    return new CliError($"Unknown option '{name}'. Run 'DevToolsManager --help' for usage.");
+                }
+            }
+        }
+
+        PiModelConfig? piModelConfig = null;
+        if (piBaseUrl is not null || piApiKey is not null || piModel is not null)
+        {
+            // The key is optional: it can be entered later in the UI (pi tab).
+            if (piBaseUrl is null || piModel is null)
+            {
+                return new CliError("Configuring a pi model needs --pi-base-url and --pi-model (the API key is optional).");
+            }
+
+            piModelConfig = new PiModelConfig(piProvider, piBaseUrl, piApiKey, piModel);
+            if (piModelConfig.Validate() is { } error)
+            {
+                return new CliError(error);
+            }
+        }
+
+        var request = new SetupRequest
+        {
+            Dotnet = dotnet,
+            Products = products,
+            Pi = pi,
+            PiModel = piModelConfig,
+            VsCodeExtensions = extensions,
+            VsCodeCli = vsCodeCli,
+            DryRun = dryRun,
+        };
+
+        return request.IsEmpty
+            ? new CliError("Nothing to do: name at least one component (e.g. --dotnet, --rider, --vscode).")
+            : new RunSetup(request, Redact(args));
+    }
+
+    /// <summary><c>latest</c> (or <c>lts</c> for Node.js) or a version / version line.</summary>
+    private static VersionRequest? ParseVersion(string? value, bool allowLts)
+    {
+        if (value is null || value.Equals("latest", StringComparison.OrdinalIgnoreCase) ||
+            (allowLts && value.Equals("lts", StringComparison.OrdinalIgnoreCase)))
+        {
+            return new LatestVersion();
+        }
+
+        var trimmed = value.TrimStart('v');
+        if (!VersionRegex().IsMatch(trimmed))
+        {
+            return null;
+        }
+
+        return new SpecificVersion(trimmed);
+    }
+
+    /// <summary>The command line with secret option values replaced, safe for logs and history.</summary>
+    public static string Redact(IReadOnlyList<string> args)
+    {
+        var parts = new List<string>(args.Count);
+        for (var i = 0; i < args.Count; i++)
+        {
+            var arg = args[i];
+            var eq = arg.IndexOf('=');
+            var name = eq < 0 ? arg : arg[..eq];
+            if (SecretOptions.Contains(name))
+            {
+                if (eq >= 0)
+                {
+                    parts.Add($"{name}={Redacted}");
+                }
+                else
+                {
+                    parts.Add(arg);
+                    if (i + 1 < args.Count)
+                    {
+                        parts.Add(Redacted);
+                        i++;
+                    }
+                }
+
+                continue;
+            }
+
+            parts.Add(arg.Contains(' ') ? $"\"{arg}\"" : arg);
+        }
+
+        return string.Join(' ', parts);
+    }
+}

@@ -1,0 +1,89 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DevToolsManager.App.ViewModels"
+             x:Class="DevToolsManager.App.Views.OverviewTabView"
+             x:DataType="vm:OverviewTabViewModel">
+
+    <ScrollViewer>
+        <StackPanel Margin="24,20,24,20" Spacing="20">
+
+            <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="Overview" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock TextWrapping="Wrap"
+                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                               Text="What is installed and active right now, and what recent scripted (headless) setup runs did."/>
+                </StackPanel>
+                <Button Grid.Column="1" Content="Refresh" VerticalAlignment="Top" Command="{Binding RefreshCommand}"/>
+            </Grid>
+            <ProgressBar IsIndeterminate="True" Height="2" IsVisible="{Binding IsLoading}"/>
+
+            <!-- Components -->
+            <ItemsControl ItemsSource="{Binding Components}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:ComponentRow">
+                        <Border Margin="0,0,0,4" Padding="12,8" CornerRadius="4"
+                                Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+                            <StackPanel Spacing="2">
+                                <Grid ColumnDefinitions="200,*">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Active}" FontWeight="SemiBold"/>
+                                </Grid>
+                                <TextBlock FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasOthers}"
+                                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}">
+                                    <Run Text="Also installed: "/>
+                                    <Run Text="{Binding Others}"/>
+                                </TextBlock>
+                                <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding Note}"
+                                           IsVisible="{Binding HasNote}"/>
+                                <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding Location}"
+                                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- VS Code extensions -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="{Binding ExtensionsHeader}" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <TextBlock Text="{Binding ExtensionsText}" FontFamily="monospace" TextWrapping="Wrap"/>
+            </StackPanel>
+
+            <!-- Headless runs -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Recent setup runs" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Text="No scripted setup has been run yet. See 'DevToolsManager --help'."
+                           IsVisible="{Binding !HasRuns}"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                <ItemsControl ItemsSource="{Binding Runs}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SetupRunRow">
+                            <Border Margin="0,0,0,8" Padding="12,8" CornerRadius="4"
+                                    Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+                                <StackPanel Spacing="4">
+                                    <TextBlock Text="{Binding Header}" FontWeight="SemiBold"/>
+                                    <TextBlock Text="{Binding CommandLine}" FontFamily="monospace" FontSize="11"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                                    <ItemsControl ItemsSource="{Binding Steps}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:StepRow">
+                                                <Grid ColumnDefinitions="24,220,*">
+                                                    <TextBlock Text="{Binding Icon}"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Step}" TextWrapping="Wrap"/>
+                                                    <TextBlock Grid.Column="2" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

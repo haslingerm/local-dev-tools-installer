@@ -3,17 +3,11 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using DevToolsManager.App.ViewModels;
 using DevToolsManager.App.Views;
-using DevToolsManager.Core.Catalog;
-using DevToolsManager.Core.Catalog.JetBrains;
-using DevToolsManager.Core.Discovery;
-using DevToolsManager.Core.Install;
+using DevToolsManager.Cli;
 using DevToolsManager.Core.Platform;
-using DevToolsManager.Core.Process;
-using DevToolsManager.Core.Sideload;
 using DevToolsManager.Core.State;
 using Microsoft.Extensions.DependencyInjection;
 using System;
-using System.Net.Http;
 
 namespace DevToolsManager.App;
 
@@ -57,52 +51,17 @@ public partial class App : Application
 
     private static IServiceProvider BuildServices()
     {
-        var sc = new ServiceCollection();
-
-        sc.AddSingleton<HttpClient>(_ => new HttpClient
-        {
-            DefaultRequestHeaders = { { "User-Agent", "DevToolsManager/1.0" } }
-        });
-        sc.AddSingleton<IProcessRunner, CliWrapProcessRunner>();
-
-#pragma warning disable CA1416
-        if (OperatingSystem.IsWindows())
-        {
-            sc.AddSingleton<IPlatformIntegration>(p =>
-                new WindowsPlatformIntegration(p.GetRequiredService<IProcessRunner>()));
-        }
-        else if (OperatingSystem.IsLinux())
-        {
-            sc.AddSingleton<IPlatformIntegration>(p =>
-                new LinuxPlatformIntegration(p.GetRequiredService<IProcessRunner>()));
-        }
-        else
-        {
-            throw new PlatformNotSupportedException(
-                "DevToolsManager currently supports only Windows and Linux.");
-        }
-#pragma warning restore CA1416
-
-        sc.AddSingleton<StateManager>();
-        sc.AddSingleton<SdkDiscovery>();
-        sc.AddSingleton<IdeDiscovery>();
-        sc.AddSingleton<ReleasesCatalogClient>();
-        sc.AddSingleton<JetBrainsCatalogClient>();
-        sc.AddSingleton<ProductInstaller>();
-        sc.AddSingleton<SdkInstaller>();
-        sc.AddSingleton<IdeInstaller>();
-        sc.AddSingleton<SideloadScanner>();
-        sc.AddSingleton<IdeSideloadScanner>();
-        sc.AddSingleton<StubManager>();
-        sc.AddSingleton<BootstrapManager>();
-        sc.AddSingleton<SdkUninstaller>();
-        sc.AddSingleton<IdeUninstaller>();
+        var sc = new ServiceCollection().AddDevToolsManagerCore();
 
         sc.AddTransient<CatalogPageViewModel>();
         sc.AddTransient<HomeTabViewModel>();
+        sc.AddTransient<OverviewTabViewModel>();
         sc.AddTransient<DotnetTabViewModel>();
+        sc.AddTransient<NodeTabViewModel>();
+        sc.AddTransient<PiTabViewModel>();
         sc.AddTransient<RiderTabViewModel>();
         sc.AddTransient<WebStormTabViewModel>();
+        sc.AddTransient<VsCodeTabViewModel>();
         sc.AddTransient<CleanupTabViewModel>();
         sc.AddTransient<MainWindowViewModel>();
 

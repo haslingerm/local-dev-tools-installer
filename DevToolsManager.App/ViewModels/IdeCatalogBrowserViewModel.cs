@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using DevToolsManager.Core.Catalog.JetBrains;
+using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
@@ -23,11 +23,11 @@ namespace DevToolsManager.App.ViewModels;
 /// </summary>
 public partial class IdeCatalogBrowserViewModel : ViewModelBase
 {
-    private readonly JetBrainsCatalogClient _catalog;
+    private readonly IdeCatalog _catalog;
     private readonly IdeInstaller _installer;
     private readonly IdeDiscovery _discovery;
     private readonly IdeSideloadScanner _sideloadScanner;
-    private readonly JetBrainsProduct _product;
+    private readonly IdeProduct _product;
     private readonly Action _onInstalled;
 
     [ObservableProperty]
@@ -43,11 +43,11 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
     private bool _hasLoaded;
 
     public IdeCatalogBrowserViewModel(
-        JetBrainsCatalogClient catalog,
+        IdeCatalog catalog,
         IdeInstaller installer,
         IdeDiscovery discovery,
         IdeSideloadScanner sideloadScanner,
-        JetBrainsProduct product,
+        IdeProduct product,
         Action onInstalled)
     {
         _catalog = catalog;

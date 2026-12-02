@@ -4,7 +4,8 @@
              x:Class="DevToolsManager.App.Views.ProductTabView"
              x:DataType="vm:ProductTabViewModel">
 
-    <DockPanel Margin="24,20,24,20">
+    <ScrollViewer>
+    <DockPanel Margin="24,20,24,20" LastChildFill="False">
 
         <!-- Header -->
         <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,16">
@@ -75,8 +76,17 @@
             </StackPanel>
         </Border>
 
+        <!-- Product-specific panel (VS Code extensions, pi model configuration) -->
+        <Border DockPanel.Dock="Top"
+                IsVisible="{Binding HasExtraPanel}"
+                Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                CornerRadius="6" Padding="20" Margin="0,0,0,12">
+            <ContentControl Content="{Binding ExtraPanel}"/>
+        </Border>
+
         <!-- Show all versions toggle -->
         <Button DockPanel.Dock="Top"
+                IsVisible="{Binding HasAllVersionsBrowser}"
                 Background="Transparent"
                 BorderThickness="0"
                 HorizontalContentAlignment="Left"
@@ -85,12 +95,13 @@
                 Command="{Binding ToggleAllVersionsCommand}"/>
 
         <!-- All-versions expander content -->
-        <Border IsVisible="{Binding ShowAllVersions}"
+        <Border DockPanel.Dock="Top" IsVisible="{Binding ShowAllVersions}"
                 Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
                 CornerRadius="6" Padding="12" Margin="0,4,0,0">
             <ContentControl Content="{Binding AllVersionsBrowser}"/>
         </Border>
 
     </DockPanel>
+    </ScrollViewer>
 
 </UserControl>
