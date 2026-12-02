@@ -8,7 +8,6 @@ namespace DevToolsManager.Core.Catalog;
 public sealed class ReleasesCatalogClient
 {
     private const string IndexUrl = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json";
-    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
     private readonly HttpClient _http;
     private readonly IPlatformIntegration _platform;
@@ -22,7 +21,7 @@ public sealed class ReleasesCatalogClient
     public async Task<IReadOnlyList<ReleasesIndexEntry>> GetIndexAsync(CancellationToken ct = default)
     {
         var json = await FetchWithCacheAsync("releases-index.json", IndexUrl, ct);
-        var index = JsonSerializer.Deserialize<ReleasesIndex>(json, JsonOpts);
+        var index = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.ReleasesIndex);
         return index?.Entries ?? [];
     }
 
@@ -36,7 +35,7 @@ public sealed class ReleasesCatalogClient
         var cacheKey = $"releases-{channel.ChannelVersion}.json";
         var json = await FetchWithCacheAsync(cacheKey, channel.ReleasesJsonUrl, ct);
 
-        var data = JsonSerializer.Deserialize<ChannelReleases>(json, JsonOpts);
+        var data = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.ChannelReleases);
         if (data is null)
         {
             return [];

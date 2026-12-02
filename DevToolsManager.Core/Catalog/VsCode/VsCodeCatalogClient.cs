@@ -21,8 +21,6 @@ public sealed partial class VsCodeCatalogClient
 {
     private const string BaseUrl = "https://update.code.visualstudio.com";
 
-    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
-
     private readonly HttpClient _http;
     private readonly IPlatformIntegration _platform;
 
@@ -44,7 +42,7 @@ public sealed partial class VsCodeCatalogClient
             var json = await CatalogCache.FetchAsync(
                 _http, _platform.CacheDir, $"vscode-latest-{platform}.json",
                 $"{BaseUrl}/api/update/{platform}/stable/latest", false, ct);
-            var latest = JsonSerializer.Deserialize<VsCodeBuildDto>(json, JsonOpts);
+            var latest = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.VsCodeBuildDto);
 
             return latest is not null && PathSafety.IsValidIdeVersion(latest.ProductVersion)
                 ? [ToRelease(latest.ProductVersion, latest.Version, platform) with { Sha256 = ValidSha256(latest.Sha256Hash) }]
@@ -54,7 +52,7 @@ public sealed partial class VsCodeCatalogClient
         var listJson = await CatalogCache.FetchAsync(
             _http, _platform.CacheDir, "vscode-releases-stable.json",
             $"{BaseUrl}/api/releases/stable", false, ct);
-        var versions = JsonSerializer.Deserialize<List<string>>(listJson, JsonOpts) ?? [];
+        var versions = JsonSerializer.Deserialize(listJson, CatalogJsonContext.Default.ListString) ?? [];
 
         return versions
             .Where(PathSafety.IsValidIdeVersion)
@@ -72,7 +70,7 @@ public sealed partial class VsCodeCatalogClient
 
         using var response = await _http.GetAsync(release.ChecksumUrl, ct);
         response.EnsureSuccessStatusCode();
-        var dto = JsonSerializer.Deserialize<VsCodeBuildDto>(await response.Content.ReadAsStringAsync(ct), JsonOpts);
+        var dto = JsonSerializer.Deserialize(await response.Content.ReadAsStringAsync(ct), CatalogJsonContext.Default.VsCodeBuildDto);
 
         return ValidSha256(dto?.Sha256Hash)
                ?? throw new InvalidDataException($"No SHA-256 published for VS Code {release.Version}.");
@@ -105,7 +103,7 @@ public sealed partial class VsCodeCatalogClient
     private static string? ValidSha256(string? value) =>
         value is not null && Sha256HexRegex().IsMatch(value) ? value : null;
 
-    private sealed class VsCodeBuildDto
+    internal sealed class VsCodeBuildDto
     {
         [JsonPropertyName("productVersion")]
         public string ProductVersion { get; set; } = "";

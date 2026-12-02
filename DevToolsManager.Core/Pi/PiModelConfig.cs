@@ -137,7 +137,8 @@ public static class PiConfigWriter
         provider["models"] = modelList;
         if (!modelList.OfType<JsonObject>().Any(m => (string?)m["id"] == config.ModelId))
         {
-            modelList.Add(new JsonObject { ["id"] = config.ModelId });
+            // Cast: the JsonNode overload; Add<T>(T) would serialize via reflection (not trim-safe).
+            modelList.Add((JsonNode)new JsonObject { ["id"] = config.ModelId });
         }
 
         await WriteSecretObjectAsync(modelsPath, models, ct); // contains the API key

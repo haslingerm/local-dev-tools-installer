@@ -21,11 +21,6 @@ public sealed partial class JetBrainsCatalogClient
     private const string EndpointFormat =
         "https://data.services.jetbrains.com/products/releases?code={0}&type=release";
 
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNameCaseInsensitive = true,
-    };
-
     private readonly HttpClient _http;
     private readonly IPlatformIntegration _platform;
 
@@ -60,7 +55,7 @@ public sealed partial class JetBrainsCatalogClient
         var cacheKey = $"jetbrains-{code.ToLowerInvariant()}{(latestOnly ? "-latest" : "")}.json";
         var json = await FetchAsync(cacheKey, url, ct);
 
-        var doc = JsonSerializer.Deserialize<Dictionary<string, List<JetBrainsReleaseDto>>>(json, JsonOpts);
+        var doc = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.DictionaryStringListJetBrainsReleaseDto);
         if (doc is null || !doc.TryGetValue(code, out var releases))
         {
             return [];

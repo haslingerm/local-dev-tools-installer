@@ -12,8 +12,6 @@ namespace DevToolsManager.Core.State;
 /// </summary>
 public sealed class StateManager
 {
-    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
-
     private readonly Lock _lock = new();
     private readonly IPlatformIntegration _platform;
 
@@ -64,7 +62,7 @@ public sealed class StateManager
 
         try
         {
-            return JsonSerializer.Deserialize<AppState>(File.ReadAllText(StatePath), JsonOpts) ?? new AppState();
+            return JsonSerializer.Deserialize(File.ReadAllText(StatePath), StorageJsonContext.Default.AppState) ?? new AppState();
         }
         catch (JsonException)
         {
@@ -86,6 +84,6 @@ public sealed class StateManager
     private void SaveUnlocked(AppState state)
     {
         Directory.CreateDirectory(_platform.DataDir);
-        AtomicFile.WriteAllText(StatePath, JsonSerializer.Serialize(state, JsonOpts));
+        AtomicFile.WriteAllText(StatePath, JsonSerializer.Serialize(state, StorageJsonContext.Default.AppState));
     }
 }

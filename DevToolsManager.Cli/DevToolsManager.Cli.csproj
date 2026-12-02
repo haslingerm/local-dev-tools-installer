@@ -3,6 +3,8 @@
   <!-- Headless host: command-line parsing, console output, shared DI registration.
        Linked into the single DevToolsManager executable by DevToolsManager.App. -->
   <PropertyGroup>
+    <!-- Release builds are trimmed: report trim-unsafe code (reflection etc.) at build time. -->
+    <IsTrimmable>true</IsTrimmable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

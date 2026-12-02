@@ -65,7 +65,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         // The broadcast can block for seconds on hung top-level windows; only send it when needed.
         if (changed)
         {
-            BroadcastSettingChange();
+            WindowsNative.BroadcastSettingChange();
         }
 
         // Subprocesses (the post-switch smoke test cmd) inherit our PATH, not the registry's.
@@ -94,7 +94,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 "Path",
                 string.IsNullOrEmpty(currentPath) ? directory : $"{directory};{currentPath}",
                 RegistryValueKind.ExpandString);
-            BroadcastSettingChange();
+            WindowsNative.BroadcastSettingChange();
         }
 
         var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
@@ -194,24 +194,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
 
         var workingDir = Path.GetDirectoryName(spec.ExecutablePath) ?? "";
 
-        IShellLinkW? link = null;
-        try
-        {
-            link = (IShellLinkW)new ShellLink();
-            link.SetPath(spec.ExecutablePath);
-            link.SetWorkingDirectory(workingDir);
-            link.SetDescription(spec.Comment);
-            link.SetIconLocation(spec.IconPath, 0);
-            link.SetShowCmd(SW_SHOWNORMAL);
-            ((IPersistFile)link).Save(lnkPath, fRemember: true);
-        }
-        finally
-        {
-            if (link is not null)
-            {
-                Marshal.FinalReleaseComObject(link);
-            }
-        }
+        WindowsNative.CreateShortcut(lnkPath, spec.ExecutablePath, workingDir, spec.Comment, spec.IconPath);
 
         return Task.CompletedTask;
     }
@@ -274,97 +257,6 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         return false;
     }
 
-    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
-    private static extern IntPtr SendMessageTimeout(
-        IntPtr hWnd, uint msg, UIntPtr wParam, string lParam,
-        uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);
-
-    private static void BroadcastSettingChange()
-    {
-        const uint WM_SETTINGCHANGE = 0x001A;
-        const uint SMTO_ABORTIFHUNG = 0x0002;
-        SendMessageTimeout(
-            new IntPtr(-1), WM_SETTINGCHANGE, UIntPtr.Zero, "Environment",
-            SMTO_ABORTIFHUNG, 5000, out _);
-    }
-
-    private const int FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000;
-    private const int FILE_FLAG_BACKUP_SEMANTICS = 0x02000000;
-    private const uint GENERIC_WRITE = 0x40000000;
-    private const uint OPEN_EXISTING = 3;
-    private const uint FSCTL_SET_REPARSE_POINT = 0x000900A4;
-    private const uint IO_REPARSE_TAG_MOUNT_POINT = 0xA0000003;
-
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    private static extern SafeFileHandle CreateFileW(
-        string lpFileName, uint dwDesiredAccess, uint dwShareMode,
-        IntPtr lpSecurityAttributes, uint dwCreationDisposition,
-        uint dwFlagsAndAttributes, IntPtr hTemplateFile);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DeviceIoControl(
-        SafeFileHandle hDevice, uint dwIoControlCode,
-        IntPtr lpInBuffer, uint nInBufferSize,
-        IntPtr lpOutBuffer, uint nOutBufferSize,
-        out uint lpBytesReturned, IntPtr lpOverlapped);
-
-    // ----- IShellLinkW COM interop for .lnk creation (no admin required) -----
-
-    private const int SW_SHOWNORMAL = 1;
-    private const int MAX_PATH = 260;
-
-    [ComImport]
-    [Guid("00021401-0000-0000-C000-000000000046")]
-    private class ShellLink { }
-
-    [ComImport]
-    [Guid("000214F9-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLinkW
-    {
-        void GetPath(
-            [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszFile,
-            int cch, IntPtr pfd, int fFlags);
-        void GetIDList(out IntPtr ppidl);
-        void SetIDList(IntPtr pidl);
-        void GetDescription(
-            [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszName, int cch);
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
-        void GetWorkingDirectory(
-            [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszDir, int cch);
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
-        void GetArguments(
-            [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszArgs, int cch);
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
-        void GetHotkey(out short pwHotkey);
-        void SetHotkey(short wHotkey);
-        void GetShowCmd(out int piShowCmd);
-        void SetShowCmd(int iShowCmd);
-        void GetIconLocation(
-            [Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder pszIconPath,
-            int cch, out int piIcon);
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
-        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, int dwReserved);
-        void Resolve(IntPtr hwnd, int fFlags);
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
-    }
-
-    [ComImport]
-    [Guid("0000010b-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPersistFile
-    {
-        void GetClassID(out Guid pClassID);
-        [PreserveSig] int IsDirty();
-        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, int dwMode);
-        void Save(
-            [MarshalAs(UnmanagedType.LPWStr)] string pszFileName,
-            [MarshalAs(UnmanagedType.Bool)] bool fRemember);
-        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
-        void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
-    }
-
     // ----- Junction reparse point creation -----
 
     private static bool CreateJunction(string junctionPath, string targetDir, out string? error)
@@ -394,13 +286,13 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         {
             Directory.CreateDirectory(junctionPath);
 
-            using var handle = CreateFileW(
+            using var handle = WindowsNative.CreateFileW(
                 junctionPath,
-                GENERIC_WRITE,
+                WindowsNative.GENERIC_WRITE,
                 0,
                 IntPtr.Zero,
-                OPEN_EXISTING,
-                FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+                WindowsNative.OPEN_EXISTING,
+                WindowsNative.FILE_FLAG_OPEN_REPARSE_POINT | WindowsNative.FILE_FLAG_BACKUP_SEMANTICS,
                 IntPtr.Zero);
 
             if (handle.IsInvalid)
@@ -420,7 +312,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
             var buffer = Marshal.AllocHGlobal(totalSize);
             try
             {
-                Marshal.WriteInt32(buffer, 0, unchecked((int)IO_REPARSE_TAG_MOUNT_POINT));
+                Marshal.WriteInt32(buffer, 0, unchecked((int)WindowsNative.IO_REPARSE_TAG_MOUNT_POINT));
                 Marshal.WriteInt16(buffer, 4, (short)(8 + pathBufferSize));
                 Marshal.WriteInt16(buffer, 6, 0);
 
@@ -434,8 +326,8 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 Marshal.Copy(printBytes, 0, buffer + 16 + substituteBytes.Length + 2, printBytes.Length);
                 Marshal.WriteInt16(buffer, 16 + substituteBytes.Length + 2 + printBytes.Length, 0);
 
-                if (!DeviceIoControl(
-                    handle, FSCTL_SET_REPARSE_POINT, buffer, (uint)totalSize,
+                if (!WindowsNative.DeviceIoControl(
+                    handle, WindowsNative.FSCTL_SET_REPARSE_POINT, buffer, (uint)totalSize,
                     IntPtr.Zero, 0, out _, IntPtr.Zero))
                 {
                     error = $"DeviceIoControl failed (Win32 error {Marshal.GetLastWin32Error()}).";

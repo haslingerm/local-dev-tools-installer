@@ -36,8 +36,6 @@ public sealed class SetupHistory
 
     private const int MaxRuns = 20;
 
-    private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
-
     private readonly Lock _lock = new();
     private readonly IPlatformIntegration _platform;
 
@@ -57,7 +55,7 @@ public sealed class SetupHistory
 
             try
             {
-                return JsonSerializer.Deserialize<List<SetupRunRecord>>(File.ReadAllText(HistoryPath), JsonOpts) ?? [];
+                return JsonSerializer.Deserialize(File.ReadAllText(HistoryPath), StorageJsonContext.Default.ListSetupRunRecord) ?? [];
             }
             catch (JsonException)
             {
@@ -74,7 +72,7 @@ public sealed class SetupHistory
             var runs = new List<SetupRunRecord> { run };
             runs.AddRange(Load().Take(MaxRuns - 1));
             Directory.CreateDirectory(_platform.DataDir);
-            AtomicFile.WriteAllText(HistoryPath, JsonSerializer.Serialize(runs, JsonOpts));
+            AtomicFile.WriteAllText(HistoryPath, JsonSerializer.Serialize(runs, StorageJsonContext.Default.ListSetupRunRecord));
         }
     }
 }

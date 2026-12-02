@@ -1,0 +1,54 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: build-and-test-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build & test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows runs the Windows-only tests (registry, shell shortcuts via COM interop).
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+
+      - name: Restore dependencies
+        run: dotnet restore DevToolsManager.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build DevToolsManager.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test --solution DevToolsManager.slnx -c Release --no-build
+
+      # Release binaries are trimmed; publishing surfaces trim warnings the build does not
+      # (e.g. in dependencies). Linux only: one trimmed publish per OS family is enough here.
+      - name: Publish trimmed (smoke check)
+        if: runner.os == 'Linux'
+        run: |
+          dotnet publish DevToolsManager.App/DevToolsManager.App.csproj \
+            /p:PublishProfile=linux-x64 \
+            -c Release \
+            --no-restore \
+            -warnaserror:IL2026,IL2104,IL3050
+          ./publish/linux-x64/DevToolsManager --version

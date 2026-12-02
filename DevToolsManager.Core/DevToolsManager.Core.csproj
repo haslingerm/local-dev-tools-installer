@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- Release builds are trimmed: report trim-unsafe code (reflection etc.) at build time. -->
+    <IsTrimmable>true</IsTrimmable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Source-generated P/Invoke and COM (LibraryImport, GeneratedComInterface). -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

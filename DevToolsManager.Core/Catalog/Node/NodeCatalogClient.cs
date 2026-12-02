@@ -17,8 +17,6 @@ public sealed partial class NodeCatalogClient
 {
     private const string DistUrl = "https://nodejs.org/dist";
 
-    private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
-
     private readonly HttpClient _http;
     private readonly IPlatformIntegration _platform;
 
@@ -41,7 +39,7 @@ public sealed partial class NodeCatalogClient
     {
         var json = await CatalogCache.FetchAsync(
             _http, _platform.CacheDir, "node-index.json", $"{DistUrl}/index.json", false, ct);
-        var entries = JsonSerializer.Deserialize<List<NodeIndexEntryDto>>(json, JsonOpts) ?? [];
+        var entries = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.ListNodeIndexEntryDto) ?? [];
         var (fileKey, archiveSuffix) = DistFile(_platform.CurrentRid);
 
         var releases = entries
@@ -96,7 +94,7 @@ public sealed partial class NodeCatalogClient
         _ => throw new PlatformNotSupportedException($"Node.js has no binary build for RID '{rid}'."),
     };
 
-    private sealed class NodeIndexEntryDto
+    internal sealed class NodeIndexEntryDto
     {
         [JsonPropertyName("version")]
         public string Version { get; set; } = "";

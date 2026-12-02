@@ -236,11 +236,18 @@ dotnet test                      # Microsoft.Testing.Platform runner (see global
 dotnet run --project DevToolsManager.App -- --help
 ```
 
-Single-file release binaries:
+Single-file release binaries (self-contained and trimmed, about 22–24 MB):
 
 ```bash
 ./publish.sh      # writes publish/linux-x64/DevToolsManager and publish/win-x64/DevToolsManager.exe
 ```
+
+The binaries are trimmed, so the code must stay trim-safe: no reflection-based
+`System.Text.Json` (use the source-generated contexts in `Core/Util/JsonContexts.cs`), no
+name-based view lookup (register new views in `ViewLocator`), and source-generated interop only
+(`LibraryImport`, `GeneratedComInterface`; see `Core/Platform/WindowsNative.cs`). The trim
+analyzer reports violations at build time. Native AOT works too, but is larger here (≈44 MB in
+three files: no single-file compression, and the SkiaSharp/HarfBuzz native libraries stay separate).
 
 Project structure:
 
@@ -254,8 +261,12 @@ Shared build settings live in `Directory.Build.props`: target framework `net11.0
 nullable, lock files, the HTL Leonding analyzers, and .NET 11 runtime async
 (`<Features>runtime-async=on</Features>`).
 
-The release workflow (`.github/workflows/release.yml`, manual dispatch) runs the tests,
-publishes both binaries with the requested version and creates a GitHub release.
+CI:
+
+- `.github/workflows/build_and_test.yml` — on pushes to and pull requests into `main`: locked
+  restore, build and tests on Linux and Windows, plus a trimmed publish that fails on trim warnings.
+- `.github/workflows/release.yml` (manual dispatch) — runs the tests, publishes both trimmed
+  binaries with the requested version (trim warnings fail the release) and creates a GitHub release.
 
 ## License
 

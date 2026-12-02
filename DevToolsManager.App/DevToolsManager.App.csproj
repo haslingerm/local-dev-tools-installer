@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <!-- Release builds are trimmed: report trim-unsafe code (reflection etc.) at build time. -->
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
     <OutputType>WinExe</OutputType>
     <AssemblyName>DevToolsManager</AssemblyName>
     <RootNamespace>DevToolsManager.App</RootNamespace>

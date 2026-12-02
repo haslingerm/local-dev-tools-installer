@@ -43,6 +43,8 @@ jobs:
         run: |
           dotnet test --solution DevToolsManager.slnx --no-restore
 
+      # The publish profiles trim the binaries (PublishTrimmed); trim warnings fail the release
+      # because trimmed-away code would only break at runtime.
       - name: Publish linux-x64
         run: |
           dotnet publish DevToolsManager.App/DevToolsManager.App.csproj \
@@ -50,7 +52,8 @@ jobs:
             /p:PublishSingleFile=true \
             /p:Version=${{ steps.ver.outputs.value }} \
             -c Release \
-            --no-restore
+            --no-restore \
+            -warnaserror:IL2026,IL2104,IL3050
 
       - name: Publish win-x64
         run: |
@@ -59,7 +62,21 @@ jobs:
             /p:PublishSingleFile=true \
             /p:Version=${{ steps.ver.outputs.value }} \
             -c Release \
-            --no-restore
+            --no-restore \
+            -warnaserror:IL2026,IL2104,IL3050
+
+      - name: Check binaries
+        run: |
+          ./publish/linux-x64/DevToolsManager --version
+          {
+            echo "### Release binaries (trimmed, single file)"
+            echo ""
+            echo "| File | Size |"
+            echo "|---|---|"
+            for f in publish/linux-x64/DevToolsManager publish/win-x64/DevToolsManager.exe; do
+              echo "| \`$f\` | $(numfmt --to=iec --suffix=B "$(stat -c %s "$f")") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
