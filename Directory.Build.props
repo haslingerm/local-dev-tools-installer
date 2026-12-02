@@ -15,6 +15,13 @@
       suspension/resumption itself. Smaller IL, fewer allocations, better stacks.
     -->
     <Features>$(Features);runtime-async=on</Features>
+    <!--
+      The app ships as a single-file executable. Publishing with PublishSingleFile=true turns the
+      single-file analyzer on, which pulls in the ILLink pack — so a plain restore and a publish
+      used to produce different lock files (and locked-mode restores in CI flip-flopped). Enabling
+      the analyzer everywhere keeps both identical and reports single-file issues at build time.
+    -->
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
   <ItemGroup>
