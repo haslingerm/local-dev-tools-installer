@@ -44,28 +44,66 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
             ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
 
         var currentPath = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        var changed = false;
 
-        if (!currentPath.Contains(activeLinkPath, StringComparison.OrdinalIgnoreCase))
+        if (!PathSafety.PathListContains(currentPath, activeLinkPath, ';'))
         {
             var newPath = string.IsNullOrEmpty(currentPath)
                 ? activeLinkPath
                 : $"{activeLinkPath};{currentPath}";
             key.SetValue("Path", newPath, RegistryValueKind.ExpandString);
+            changed = true;
         }
 
-        key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
-        BroadcastSettingChange();
+        var currentRoot = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (!string.Equals(currentRoot, activeLinkPath, StringComparison.OrdinalIgnoreCase))
+        {
+            key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
+            changed = true;
+        }
+
+        // The broadcast can block for seconds on hung top-level windows; only send it when needed.
+        if (changed)
+        {
+            BroadcastSettingChange();
+        }
 
         // Subprocesses (the post-switch smoke test cmd) inherit our PATH, not the registry's.
         // Without this, `cmd /c dotnet --version` can't find dotnet immediately after bootstrap.
         var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        if (!procPath.Contains(activeLinkPath, StringComparison.OrdinalIgnoreCase))
+        if (!PathSafety.PathListContains(procPath, activeLinkPath, ';'))
         {
             Environment.SetEnvironmentVariable(
                 "PATH",
                 string.IsNullOrEmpty(procPath) ? activeLinkPath : $"{activeLinkPath};{procPath}");
         }
         Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    {
+        using var envKey = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
+            ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
+
+        var currentPath = (string?)envKey.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        if (!PathSafety.PathListContains(currentPath, directory, ';'))
+        {
+            envKey.SetValue(
+                "Path",
+                string.IsNullOrEmpty(currentPath) ? directory : $"{directory};{currentPath}",
+                RegistryValueKind.ExpandString);
+            BroadcastSettingChange();
+        }
+
+        var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (!PathSafety.PathListContains(procPath, directory, ';'))
+        {
+            Environment.SetEnvironmentVariable(
+                "PATH",
+                string.IsNullOrEmpty(procPath) ? directory : $"{directory};{procPath}");
+        }
 
         return ValueTask.CompletedTask;
     }
@@ -86,17 +124,8 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
 
         Directory.CreateDirectory(DataDir);
-
-        if (Directory.Exists(ActiveLinkPath))
-        {
-            // Junctions and symlinks are reparse points; Directory.Delete removes the link only,
-            // not its target. Avoids spawning cmd /c rmdir.
-            Directory.Delete(ActiveLinkPath, recursive: false);
-        }
-        else if (File.Exists(ActiveLinkPath))
-        {
-            File.Delete(ActiveLinkPath);
-        }
+        // Junctions are reparse points; removing one never touches its target.
+        FileSystemLinks.RemoveLink(ActiveLinkPath);
 
         if (!CreateJunction(ActiveLinkPath, fullTarget, out var error))
         {
@@ -137,17 +166,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         var productRoot = PathSafety.CombineSafe(IdeInstallRoot, productSlug);
         Directory.CreateDirectory(productRoot);
         var linkPath = Path.Combine(productRoot, "active");
-
-        if (Directory.Exists(linkPath))
-        {
-            // Junctions are reparse points; Directory.Delete removes the link only,
-            // not its target.
-            Directory.Delete(linkPath, recursive: false);
-        }
-        else if (File.Exists(linkPath))
-        {
-            File.Delete(linkPath);
-        }
+        FileSystemLinks.RemoveLink(linkPath);
 
         if (!CreateJunction(linkPath, fullTarget, out var error))
         {
@@ -204,9 +223,13 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
     {
         var startMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
         var lnkPath = Path.Combine(startMenu, displayName + ".lnk");
-        if (File.Exists(lnkPath))
+        try
         {
-            try { File.Delete(lnkPath); } catch { /* best-effort */ }
+            File.Delete(lnkPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // best-effort
         }
         return ValueTask.CompletedTask;
     }
@@ -236,7 +259,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
 
         var path = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
-        return path.Contains(ActiveLinkPath, StringComparison.OrdinalIgnoreCase);
+        return PathSafety.PathListContains(path, ActiveLinkPath, ';');
     }
 
     private bool IsInsideKnownSystemSdkRoot(string path)
@@ -346,6 +369,26 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
 
     private static bool CreateJunction(string junctionPath, string targetDir, out string? error)
     {
+        var created = TryCreateJunction(junctionPath, targetDir, out error);
+        if (!created)
+        {
+            // TryCreateJunction creates an empty placeholder directory first; leaving it behind
+            // made the mklink fallback fail with "file already exists".
+            try
+            {
+                Directory.Delete(junctionPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // best-effort
+            }
+        }
+
+        return created;
+    }
+
+    private static bool TryCreateJunction(string junctionPath, string targetDir, out string? error)
+    {
         error = null;
         try
         {
@@ -409,7 +452,6 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         catch (Exception ex)
         {
             error = ex.Message;
-            try { Directory.Delete(junctionPath); } catch { /* best-effort */ }
             return false;
         }
     }

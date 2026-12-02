@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DevToolsManager.App.ViewModels"
+             xmlns:vscode="using:DevToolsManager.Core.VsCode"
+             x:Class="DevToolsManager.App.Views.VsCodeExtensionsView"
+             x:DataType="vm:VsCodeExtensionsViewModel">
+
+    <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="Extensions" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="Refresh" Command="{Binding RefreshCommand}"/>
+        </Grid>
+
+        <TextBlock TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                   Text="Extensions go to your user extensions folder, so they survive VS Code updates. A VS Code that is already installed on this computer works too."/>
+
+        <!-- Target installation (managed and/or system VS Code) -->
+        <StackPanel Spacing="4" IsVisible="{Binding HasInstallation}">
+            <TextBlock Text="Install into:" FontWeight="SemiBold"/>
+            <ComboBox ItemsSource="{Binding Installations}"
+                      SelectedItem="{Binding SelectedInstallation}"
+                      IsEnabled="{Binding CanChangeInstallation}"
+                      HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vscode:VsCodeInstallation">
+                        <TextBlock Text="{Binding Label}"/>
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </StackPanel>
+
+        <!-- Add -->
+        <Grid ColumnDefinitions="*,Auto" IsVisible="{Binding HasInstallation}">
+            <TextBox Text="{Binding NewExtension}"
+                     PlaceholderText="publisher.name, publisher.name@1.2.3 or path to a .vsix file"/>
+            <Button Grid.Column="1" Margin="8,0,0,0" Content="Install"
+                    Command="{Binding InstallCommand}"
+                    IsEnabled="{Binding !IsBusy}"/>
+        </Grid>
+
+        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"
+                   IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <ProgressBar IsIndeterminate="True" Height="2" IsVisible="{Binding IsBusy}"/>
+
+        <!-- Installed -->
+        <ItemsControl ItemsSource="{Binding Extensions}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:InstalledExtensionItemViewModel">
+                    <Border Margin="0,2" Padding="10,6" CornerRadius="4"
+                            Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+                        <Grid ColumnDefinitions="*,Auto,Auto">
+                            <TextBlock Text="{Binding Id}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Version}" Margin="12,0"
+                                       VerticalAlignment="Center"
+                                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                            <Button Grid.Column="2" Content="Remove"
+                                    IsEnabled="{Binding !IsRemoving}"
+                                    Command="{Binding $parent[ItemsControl].((vm:VsCodeExtensionsViewModel)DataContext).RemoveCommand}"
+                                    CommandParameter="{Binding}"/>
+                        </Grid>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

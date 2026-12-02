@@ -1,0 +1,34 @@
+<Project>
+  <!-- Settings shared by every project in the solution. -->
+  <PropertyGroup>
+    <!-- Product version; release builds override it with the tag (see release.yml). -->
+    <Version>0.10.0</Version>
+    <Product>Dev Tools Manager</Product>
+    <Copyright>Copyright (C) 2026 Markus Haslinger. Licensed under GPL-3.0-or-later.</Copyright>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!--
+      .NET 11 runtime async: the compiler emits async methods as runtime-async
+      methods (no compiler-generated state machines); the runtime handles
+      suspension/resumption itself. Smaller IL, fewer allocations, better stacks.
+    -->
+    <Features>$(Features);runtime-async=on</Features>
+    <!--
+      The app ships as a single-file executable. Publishing with PublishSingleFile=true turns the
+      single-file analyzer on, which pulls in the ILLink pack — so a plain restore and a publish
+      used to produce different lock files (and locked-mode restores in CI flip-flopped). Enabling
+      the analyzer everywhere keeps both identical and reports single-file issues at build time.
+    -->
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- HTL Leonding conventions/safety analyzers — build-time only, not shipped. -->
+    <PackageReference Include="HTLLeonding.Utility.LeoAnalyzers" Version="1.3.1">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+</Project>

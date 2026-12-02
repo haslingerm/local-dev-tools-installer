@@ -28,11 +28,7 @@ public sealed class IdeUninstaller
         _stateManager = stateManager;
     }
 
-    /// <returns>
-    /// A human-readable message describing any fallback switch performed, or
-    /// <c>null</c> if the removed version was not active.
-    /// </returns>
-    public async Task<string?> UninstallAsync(IdeInfo ide, CancellationToken ct = default)
+    public async Task<UninstallOutcome> UninstallAsync(IdeInfo ide, CancellationToken ct = default)
     {
         if (!PathSafety.IsInsideRoot(_platform.IdeInstallRoot, ide.InstallPath))
         {
@@ -40,61 +36,45 @@ public sealed class IdeUninstaller
                 $"Refusing to uninstall '{ide.InstallPath}': path is outside the managed IDE install root.");
         }
 
-        var slug = JetBrainsProductInfo.Slug(ide.Product);
-        var code = JetBrainsProductInfo.Code(ide.Product);
-        var state = _stateManager.Load();
+        var slug = IdeProductInfo.Slug(ide.Product);
+        var code = IdeProductInfo.Code(ide.Product);
 
-        string? fallbackMessage = null;
-        var wasActive = state.ActiveIdes.TryGetValue(code, out var activeVer)
+        UninstallOutcome outcome = new ActiveUnchanged();
+        var wasActive = _stateManager.Load().ActiveIdes.TryGetValue(code, out var activeVer)
                         && string.Equals(activeVer, ide.Version, StringComparison.OrdinalIgnoreCase);
 
         if (wasActive)
         {
-            var remaining = _discovery.Scan(ide.Product, ide.Version)
+            var fallback = _discovery.Scan(ide.Product, ide.Version)
                 .Where(i => !string.Equals(i.Version, ide.Version, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            var fallback = remaining
-                .OrderByDescending(i => ParseVersion(i.Version))
+                .OrderByDescending(i => i.Version, VersionComparer.Instance)
                 .FirstOrDefault();
 
             if (fallback is not null)
             {
-                await _platform.CreateOrUpdateIdeLinkAsync(slug, fallback.InstallPath, ct);
-                state.ActiveIdes[code] = fallback.Version;
-                fallbackMessage = $"Switched active to {fallback.Version}.";
+                // Link the IDE root (the dir holding build.txt), not the version dir: Linux
+                // archives wrap everything in an inner "JetBrains Rider-x.y/" directory, and the
+                // shortcut resolves active/bin/... against the link.
+                await _platform.CreateOrUpdateIdeLinkAsync(
+                    slug, IdeInstaller.ResolveIdeRoot(fallback.InstallPath, ide.Product), ct);
+                _stateManager.Update(s => s.ActiveIdes[code] = fallback.Version);
+                outcome = new ActiveSwitched(fallback.Version);
             }
             else
             {
-                await _platform.RemoveShortcutAsync(
-                    slug, JetBrainsProductInfo.DisplayName(ide.Product), ct);
-                RemoveActiveLink(slug);
-                state.ActiveIdes.Remove(code);
-                fallbackMessage = "No other versions left. Removed shortcut.";
+                if (IdeProductInfo.HasShortcut(ide.Product))
+                {
+                    await _platform.RemoveShortcutAsync(slug, IdeProductInfo.DisplayName(ide.Product), ct);
+                }
+
+                FileSystemLinks.RemoveLink(Path.Combine(_platform.IdeInstallRoot, slug, "active"));
+                _stateManager.Update(s => s.ActiveIdes.Remove(code));
+                outcome = new ActiveCleared();
             }
-
-            _stateManager.Save(state);
         }
 
-        Directory.Delete(ide.InstallPath, recursive: true);
-        return fallbackMessage;
-    }
+        Directory.Delete(ide.InstallPath, true);
 
-    private void RemoveActiveLink(string slug)
-    {
-        var activeLink = Path.Combine(_platform.IdeInstallRoot, slug, "active");
-        if (Directory.Exists(activeLink))
-        {
-            Directory.Delete(activeLink);
-        }
-        else if (File.Exists(activeLink))
-        {
-            File.Delete(activeLink);
-        }
-    }
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
+        return outcome;
     }
 }

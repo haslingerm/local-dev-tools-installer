@@ -1,5 +1,6 @@
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Discovery;
 
@@ -21,7 +22,9 @@ public sealed class SdkDiscovery
             foreach (var dir in Directory.EnumerateDirectories(_platform.InstallRoot))
             {
                 var name = Path.GetFileName(dir);
-                if (name.StartsWith('.') || !IsValidVersion(name))
+                // Skip staging dirs (".staging-*") and leftover swap backups ("<ver>.backup-<guid>").
+                if (name.StartsWith('.') || name.Contains(".backup-", StringComparison.Ordinal) ||
+                    !PathSafety.IsValidSdkVersion(name))
                 {
                     continue;
                 }
@@ -40,7 +43,7 @@ public sealed class SdkDiscovery
             foreach (var dir in Directory.EnumerateDirectories(scanPath))
             {
                 var version = Path.GetFileName(dir);
-                if (!IsValidVersion(version))
+                if (!PathSafety.IsValidSdkVersion(version))
                 {
                     continue;
                 }
@@ -49,17 +52,8 @@ public sealed class SdkDiscovery
             }
         }
 
-        return result.OrderByDescending(s => ParseVersion(s.Version))
+        return result.OrderByDescending(s => s.Version, VersionComparer.Instance)
                      .ThenBy(s => s.Source == SdkSource.Managed ? 0 : 1)
                      .ToList();
-    }
-
-    private static bool IsValidVersion(string name) =>
-        name.Length > 0 && char.IsDigit(name[0]);
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v.Split('-')[0], out var parsed);
-        return parsed ?? new Version(0, 0);
     }
 }

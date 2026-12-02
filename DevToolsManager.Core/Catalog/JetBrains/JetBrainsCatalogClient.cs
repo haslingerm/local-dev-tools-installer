@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Util;
@@ -12,12 +13,13 @@ namespace DevToolsManager.Core.Catalog.JetBrains;
 /// Caches responses on disk for 24 hours; falls back to stale cache on network
 /// failure (same model as the .NET <c>ReleasesCatalogClient</c>).
 /// </summary>
-public sealed class JetBrainsCatalogClient
+public sealed partial class JetBrainsCatalogClient
 {
+    [GeneratedRegex("^[0-9a-fA-F]{64}$")]
+    private static partial Regex Sha256HexRegex();
+
     private const string EndpointFormat =
         "https://data.services.jetbrains.com/products/releases?code={0}&type=release";
-
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -39,11 +41,16 @@ public sealed class JetBrainsCatalogClient
     /// Releases without a download for the current RID are skipped.
     /// </summary>
     public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
-        JetBrainsProduct product,
+        IdeProduct product,
         bool latestOnly = false,
         CancellationToken ct = default)
     {
-        var code = JetBrainsProductInfo.Code(product);
+        if (IdeProductInfo.Family(product) != IdeFamily.JetBrains)
+        {
+            throw new ArgumentException($"{product} is not a JetBrains product.", nameof(product));
+        }
+
+        var code = IdeProductInfo.Code(product);
         var url = string.Format(CultureInfo.InvariantCulture, EndpointFormat, code);
         if (latestOnly)
         {
@@ -110,34 +117,19 @@ public sealed class JetBrainsCatalogClient
         var content = (await response.Content.ReadAsStringAsync(ct)).Trim();
 
         var firstWhitespace = content.IndexOfAny([' ', '\t', '\r', '\n']);
-        return firstWhitespace < 0 ? content : content[..firstWhitespace];
+        var digest = firstWhitespace < 0 ? content : content[..firstWhitespace];
+
+        // An empty or garbled sidecar must not silently disable verification downstream.
+        if (!Sha256HexRegex().IsMatch(digest))
+        {
+            throw new InvalidDataException($"Checksum file '{checksumUrl}' does not contain a SHA-256 digest.");
+        }
+
+        return digest;
     }
 
-    private async Task<string> FetchAsync(string cacheKey, string url, CancellationToken ct)
-    {
-        Directory.CreateDirectory(_platform.CacheDir);
-        var cachePath = PathSafety.CombineSafe(_platform.CacheDir, cacheKey);
-
-        if (File.Exists(cachePath))
-        {
-            var lastWrite = File.GetLastWriteTimeUtc(cachePath);
-            if (DateTime.UtcNow - lastWrite < CacheTtl)
-            {
-                return await File.ReadAllTextAsync(cachePath, ct);
-            }
-        }
-
-        try
-        {
-            var content = await _http.GetStringAsync(url, ct);
-            await File.WriteAllTextAsync(cachePath, content, ct);
-            return content;
-        }
-        catch (HttpRequestException) when (File.Exists(cachePath))
-        {
-            return await File.ReadAllTextAsync(cachePath, ct);
-        }
-    }
+    private Task<string> FetchAsync(string cacheKey, string url, CancellationToken ct) =>
+        CatalogCache.FetchAsync(_http, _platform.CacheDir, cacheKey, url, useEtag: false, ct);
 
     private static string DownloadKeyForRid(string rid) => rid switch
     {

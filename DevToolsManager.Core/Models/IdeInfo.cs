@@ -6,7 +6,7 @@ namespace DevToolsManager.Core.Models;
 /// out of scope.
 /// </summary>
 public record IdeInfo(
-    JetBrainsProduct Product,
+    IdeProduct Product,
     string Version,
     string InstallPath,
     bool IsActive = false);

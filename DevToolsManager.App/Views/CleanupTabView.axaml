@@ -11,6 +11,10 @@
             <TextBlock TextWrapping="Wrap"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                        Text="Reclaim disk space by removing managed installs you no longer need. Active versions and system installs are protected."/>
+            <TextBlock Text="{Binding StatusMessage}"
+                       Margin="0,8,0,0"
+                       Foreground="{DynamicResource SystemAccentColor}"
+                       IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
             <TextBlock Text="{Binding TotalLabel}"
                        Margin="0,8,0,0"
                        FontWeight="SemiBold"

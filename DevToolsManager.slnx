@@ -1,4 +1,6 @@
 <Solution>
   <Project Path="DevToolsManager.App/DevToolsManager.App.csproj" />
+  <Project Path="DevToolsManager.Cli/DevToolsManager.Cli.csproj" />
   <Project Path="DevToolsManager.Core/DevToolsManager.Core.csproj" />
+  <Project Path="DevToolsManager.Core.Tests/DevToolsManager.Core.Tests.csproj" />
 </Solution>

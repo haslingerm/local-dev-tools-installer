@@ -3,34 +3,35 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using DevToolsManager.Core.Catalog.JetBrains;
+using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Sideload;
 using DevToolsManager.Core.State;
+using DevToolsManager.Core.Util;
+using DevToolsManager.Core.VsCode;
 
 namespace DevToolsManager.App.ViewModels;
 
 /// <summary>
-/// Common shape for the JetBrains product tabs — Rider, WebStorm. Concrete
-/// subclasses only supply <see cref="JetBrainsTabViewModel.Product"/>.
+/// Common shape for the tabs of products installed below <c>ides/</c> — Rider, WebStorm,
+/// VS Code and Node.js. Concrete subclasses only supply <see cref="Product"/>.
 /// </summary>
-public abstract class JetBrainsTabViewModel : ProductTabViewModel
+public abstract class IdeTabViewModel : ProductTabViewModel
 {
-    private readonly JetBrainsCatalogClient _catalog;
+    private readonly IdeCatalog _catalog;
     private readonly IdeInstaller _installer;
     private readonly IdeDiscovery _discovery;
-    private readonly IdeSideloadScanner _sideloadScanner;
     private readonly IPlatformIntegration _platform;
     private readonly StateManager _stateManager;
     private readonly IdeCatalogBrowserViewModel _allVersions;
 
     private IdeRelease? _latestRelease;
 
-    protected JetBrainsTabViewModel(
-        JetBrainsCatalogClient catalog,
+    protected IdeTabViewModel(
+        IdeCatalog catalog,
         IdeInstaller installer,
         IdeDiscovery discovery,
         IdeSideloadScanner sideloadScanner,
@@ -40,7 +41,6 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
         _catalog = catalog;
         _installer = installer;
         _discovery = discovery;
-        _sideloadScanner = sideloadScanner;
         _platform = platform;
         _stateManager = stateManager;
         _allVersions = new IdeCatalogBrowserViewModel(
@@ -48,11 +48,11 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
             onInstalled: () => _ = RefreshAsync(CancellationToken.None));
     }
 
-    protected abstract JetBrainsProduct Product { get; }
+    protected abstract IdeProduct Product { get; }
 
-    public override string DisplayName => JetBrainsProductInfo.DisplayName(Product);
-    public override string Tagline => JetBrainsProductInfo.Comment(Product);
-    public override bool SupportsOpen => true;
+    public override string DisplayName => IdeProductInfo.DisplayName(Product);
+    public override string Tagline => IdeProductInfo.Comment(Product);
+    public override bool SupportsOpen => IdeProductInfo.HasShortcut(Product);
     public override ViewModelBase? AllVersionsBrowser => _allVersions;
 
     protected override async Task LoadStateAsync(CancellationToken ct)
@@ -71,13 +71,11 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
         LatestSizeBytes = _latestRelease.Size;
 
         var state = _stateManager.Load();
-        var code = JetBrainsProductInfo.Code(Product);
-        state.ActiveIdes.TryGetValue(code, out var active);
+        state.ActiveIdes.TryGetValue(IdeProductInfo.Code(Product), out var active);
 
-        var installed = _discovery.Scan(Product, active);
-        var current = installed
+        var current = _discovery.Scan(Product, active)
             .OrderByDescending(i => i.IsActive)
-            .ThenByDescending(i => ParseVersion(i.Version))
+            .ThenByDescending(i => i.Version, VersionComparer.Instance)
             .FirstOrDefault();
 
         if (current is null)
@@ -105,12 +103,12 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
 
     protected override async Task LaunchInstalledAsync()
     {
-        var slug = JetBrainsProductInfo.Slug(Product);
+        var slug = IdeProductInfo.Slug(Product);
         var activeLauncher = Path.Combine(
             _platform.IdeInstallRoot,
             slug,
             "active",
-            JetBrainsProductInfo.LauncherForCurrentOs(Product));
+            IdeProductInfo.LauncherForCurrentOs(Product));
 
         if (!File.Exists(activeLauncher))
         {
@@ -127,38 +125,72 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
             await _allVersions.LoadCommand.ExecuteAsync(null);
         }
     }
+}
 
-    private static Version ParseVersion(string v)
+public sealed class RiderTabViewModel(
+    IdeCatalog catalog,
+    IdeInstaller installer,
+    IdeDiscovery discovery,
+    IdeSideloadScanner sideloadScanner,
+    IPlatformIntegration platform,
+    StateManager stateManager)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+{
+    protected override IdeProduct Product => IdeProduct.Rider;
+}
+
+public sealed class WebStormTabViewModel(
+    IdeCatalog catalog,
+    IdeInstaller installer,
+    IdeDiscovery discovery,
+    IdeSideloadScanner sideloadScanner,
+    IPlatformIntegration platform,
+    StateManager stateManager)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+{
+    protected override IdeProduct Product => IdeProduct.WebStorm;
+}
+
+public sealed class NodeTabViewModel(
+    IdeCatalog catalog,
+    IdeInstaller installer,
+    IdeDiscovery discovery,
+    IdeSideloadScanner sideloadScanner,
+    IPlatformIntegration platform,
+    StateManager stateManager)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+{
+    protected override IdeProduct Product => IdeProduct.NodeJs;
+
+    public override string Tagline =>
+        "JavaScript runtime with npm, npx and corepack. \"Latest\" is the newest LTS release.";
+}
+
+public sealed class VsCodeTabViewModel : IdeTabViewModel
+{
+    private readonly VsCodeExtensionsViewModel _extensions;
+
+    public VsCodeTabViewModel(
+        IdeCatalog catalog,
+        IdeInstaller installer,
+        IdeDiscovery discovery,
+        IdeSideloadScanner sideloadScanner,
+        IPlatformIntegration platform,
+        StateManager stateManager,
+        VsCodeExtensionManager extensionManager)
+        : base(catalog, installer, discovery, sideloadScanner, platform, stateManager)
     {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
+        _extensions = new VsCodeExtensionsViewModel(extensionManager);
     }
-}
 
-public sealed class RiderTabViewModel : JetBrainsTabViewModel
-{
-    public RiderTabViewModel(
-        JetBrainsCatalogClient catalog,
-        IdeInstaller installer,
-        IdeDiscovery discovery,
-        IdeSideloadScanner sideloadScanner,
-        IPlatformIntegration platform,
-        StateManager stateManager)
-        : base(catalog, installer, discovery, sideloadScanner, platform, stateManager) { }
+    protected override IdeProduct Product => IdeProduct.VsCode;
 
-    protected override JetBrainsProduct Product => JetBrainsProduct.Rider;
-}
+    public override ViewModelBase? ExtraPanel => _extensions;
 
-public sealed class WebStormTabViewModel : JetBrainsTabViewModel
-{
-    public WebStormTabViewModel(
-        JetBrainsCatalogClient catalog,
-        IdeInstaller installer,
-        IdeDiscovery discovery,
-        IdeSideloadScanner sideloadScanner,
-        IPlatformIntegration platform,
-        StateManager stateManager)
-        : base(catalog, installer, discovery, sideloadScanner, platform, stateManager) { }
-
-    protected override JetBrainsProduct Product => JetBrainsProduct.WebStorm;
+    protected override async Task LoadStateAsync(CancellationToken ct)
+    {
+        // Extensions also work with a system VS Code, so refresh them even if the catalog fails.
+        _ = _extensions.RefreshCommand.ExecuteAsync(null);
+        await base.LoadStateAsync(ct);
+    }
 }

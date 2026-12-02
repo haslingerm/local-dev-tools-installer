@@ -8,7 +8,7 @@
         x:DataType="vm:MainWindowViewModel"
         Title="Dev Tools Manager"
         Icon="/Assets/app-icon.png"
-        Width="900" Height="620"
+        Width="980" Height="700"
         MinWidth="700" MinHeight="450">
 
     <DockPanel>
@@ -22,14 +22,18 @@
             <TextBlock FontSize="11"
                        TextWrapping="Wrap"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                       Text="Note: this tool only manages installs it created itself. Existing system-wide installations of .NET, Rider, WebStorm, or anything from JetBrains Toolbox are left untouched and are not listed here."/>
+                       Text="Note: this tool only manages installs it created itself. Existing system-wide installations (.NET, Node.js, IDEs, JetBrains Toolbox) are left untouched; only VS Code extensions can also be managed for a system VS Code."/>
         </Border>
 
         <TabControl SelectedIndex="{Binding SelectedTabIndex}" Padding="0">
             <TabItem Header="Home" Content="{Binding HomeTab}"/>
+            <TabItem Header="Overview" Content="{Binding OverviewTab}"/>
             <TabItem Header=".NET SDK" Content="{Binding ProductTabs[0]}"/>
-            <TabItem Header="Rider" Content="{Binding ProductTabs[1]}"/>
-            <TabItem Header="WebStorm" Content="{Binding ProductTabs[2]}"/>
+            <TabItem Header="Node.js" Content="{Binding ProductTabs[1]}"/>
+            <TabItem Header="pi" Content="{Binding ProductTabs[2]}"/>
+            <TabItem Header="Rider" Content="{Binding ProductTabs[3]}"/>
+            <TabItem Header="WebStorm" Content="{Binding ProductTabs[4]}"/>
+            <TabItem Header="VS Code" Content="{Binding ProductTabs[5]}"/>
             <TabItem Header="Cleanup" Content="{Binding CleanupTab}"/>
         </TabControl>
 

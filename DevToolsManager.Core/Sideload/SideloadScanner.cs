@@ -1,4 +1,5 @@
 using DevToolsManager.Core.Platform;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Sideload;
 
@@ -6,6 +7,9 @@ public record SideloadEntry(string Version, string Rid, string Path);
 
 public sealed class SideloadScanner
 {
+    private static readonly string[] KnownRids =
+        ["win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"];
+
     private readonly IPlatformIntegration _platform;
 
     public SideloadScanner(IPlatformIntegration platform) => _platform = platform;
@@ -22,7 +26,9 @@ public sealed class SideloadScanner
             ScanDirectory(_platform.SideloadDir, results);
         }
 
-        return results;
+        // The same archive can sit next to the exe and in the sideload dir (or both dirs can be
+        // the same); the first occurrence wins so consumers can key by version safely.
+        return results.DistinctBy(e => (e.Version.ToLowerInvariant(), e.Rid)).ToList();
     }
 
     private static void ScanDirectory(string dir, List<SideloadEntry> results)
@@ -62,13 +68,12 @@ public sealed class SideloadScanner
         var prefix = "dotnet-sdk-";
         var remainder = stripped[prefix.Length..];
 
-        var knownRids = new[] { "win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64" };
-        foreach (var rid in knownRids)
+        foreach (var rid in KnownRids)
         {
             if (remainder.EndsWith("-" + rid, StringComparison.OrdinalIgnoreCase))
             {
                 var version = remainder[..^(rid.Length + 1)];
-                return new SideloadEntry(version, rid, filePath);
+                return PathSafety.IsValidSdkVersion(version) ? new SideloadEntry(version, rid, filePath) : null;
             }
         }
 

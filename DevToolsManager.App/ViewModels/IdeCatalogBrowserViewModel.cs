@@ -7,11 +7,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using DevToolsManager.Core.Catalog.JetBrains;
+using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Sideload;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.App.ViewModels;
 
@@ -22,11 +23,11 @@ namespace DevToolsManager.App.ViewModels;
 /// </summary>
 public partial class IdeCatalogBrowserViewModel : ViewModelBase
 {
-    private readonly JetBrainsCatalogClient _catalog;
+    private readonly IdeCatalog _catalog;
     private readonly IdeInstaller _installer;
     private readonly IdeDiscovery _discovery;
     private readonly IdeSideloadScanner _sideloadScanner;
-    private readonly JetBrainsProduct _product;
+    private readonly IdeProduct _product;
     private readonly Action _onInstalled;
 
     [ObservableProperty]
@@ -42,11 +43,11 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
     private bool _hasLoaded;
 
     public IdeCatalogBrowserViewModel(
-        JetBrainsCatalogClient catalog,
+        IdeCatalog catalog,
         IdeInstaller installer,
         IdeDiscovery discovery,
         IdeSideloadScanner sideloadScanner,
-        JetBrainsProduct product,
+        IdeProduct product,
         Action onInstalled)
     {
         _catalog = catalog;
@@ -119,7 +120,7 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
             }
 
             var ordered = combined
-                .OrderByDescending(r => ParseVersion(r.Version))
+                .OrderByDescending(r => r.Version, VersionComparer.Instance)
                 .Select(r => new IdeReleaseItemViewModel(r));
 
             Releases = new ObservableCollection<IdeReleaseItemViewModel>(ordered);
@@ -152,7 +153,7 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
             item.ProgressPercent = p.Percent ?? 0;
             item.StatusMessage = p.Phase switch
             {
-                InstallPhase.Downloading => $"Downloading… {p.Percent:F0}%",
+                InstallPhase.Downloading => ProductTabViewModel.FormatDownloadProgress(p),
                 InstallPhase.Verifying => "Verifying SHA-256…",
                 InstallPhase.Extracting => "Extracting…",
                 InstallPhase.SmokeTesting => "Smoke testing…",
@@ -178,11 +179,5 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
         {
             item.IsInstalling = false;
         }
-    }
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
     }
 }

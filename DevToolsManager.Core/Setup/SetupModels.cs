@@ -1,0 +1,57 @@
+using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Pi;
+using DevToolsManager.Core.VsCode;
+
+namespace DevToolsManager.Core.Setup;
+
+/// <summary>Newest release (for Node.js: newest LTS; for .NET: newest stable channel).</summary>
+public sealed record LatestVersion;
+
+/// <summary>
+/// An exact version, or a version line: if no release matches exactly, the newest release
+/// starting with <c>Version + "."</c> is used (<c>22</c> → newest 22.x, <c>2026.1</c> →
+/// 2026.1 or newest 2026.1.x). For .NET, one or two parts select a channel (<c>11</c>, <c>11.0</c>).
+/// </summary>
+public sealed record SpecificVersion(string Version);
+
+public union VersionRequest(LatestVersion, SpecificVersion);
+
+/// <summary>Everything a headless <c>setup</c> run should ensure.</summary>
+public sealed record SetupRequest
+{
+    public VersionRequest? Dotnet { get; init; }
+
+    /// <summary>IDEs, VS Code and Node.js to install / activate.</summary>
+    public IReadOnlyDictionary<IdeProduct, VersionRequest> Products { get; init; } =
+        new Dictionary<IdeProduct, VersionRequest>();
+
+    public VersionRequest? Pi { get; init; }
+
+    public PiModelConfig? PiModel { get; init; }
+
+    public IReadOnlyList<ExtensionSource> VsCodeExtensions { get; init; } = [];
+
+    /// <summary>Explicit VS Code CLI for extension installs (otherwise: managed, then system).</summary>
+    public string? VsCodeCli { get; init; }
+
+    /// <summary>Resolve and report only; change nothing.</summary>
+    public bool DryRun { get; init; }
+
+    public bool IsEmpty =>
+        !Dotnet.HasValue && Products.Count == 0 && !Pi.HasValue && PiModel is null && VsCodeExtensions.Count == 0;
+}
+
+public sealed record StepSucceeded(string Step, string Detail);
+
+/// <summary>Nothing to do — e.g. the requested version is already installed and active.</summary>
+public sealed record StepSkipped(string Step, string Reason);
+
+public sealed record StepFailed(string Step, string Error);
+
+public union StepResult(StepSucceeded, StepSkipped, StepFailed);
+
+/// <summary>Line-oriented output sink for headless runs.</summary>
+public interface ISetupOutput
+{
+    public void WriteLine(string line);
+}

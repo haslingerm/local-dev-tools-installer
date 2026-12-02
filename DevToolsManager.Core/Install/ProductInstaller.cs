@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
@@ -15,6 +16,10 @@ public sealed class ProductInstaller
 {
     private const long DownloadSizeTolerance = 64 * 1024;
 
+    // Download progress is reported at most this often; reporting every 80 KB chunk
+    // floods the UI dispatcher with thousands of callbacks per install.
+    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
+
     private readonly HttpClient _http;
     private readonly IPlatformIntegration _platform;
 
@@ -24,11 +29,29 @@ public sealed class ProductInstaller
         _platform = platform;
     }
 
-    public async Task<string> InstallAsync(
+    /// <summary>
+    /// Runs the pipeline on the thread pool: hashing and decompressing hundreds of MB must not
+    /// run on the caller's (UI) synchronization context. <see cref="Progress{T}"/> instances
+    /// created on the UI thread still marshal their callbacks back to it.
+    /// </summary>
+    public Task<string> InstallAsync(
         InstallRequest request,
         IProgress<InstallProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        Task.Run(() => InstallCoreAsync(request, progress, ct), ct);
+
+    private async Task<string> InstallCoreAsync(
+        InstallRequest request,
+        IProgress<InstallProgress>? progress,
+        CancellationToken ct)
     {
+        if (request.IsHashVerified && string.IsNullOrWhiteSpace(request.ExpectedHash))
+        {
+            // A catalog entry without a checksum would otherwise silently skip verification.
+            throw new InvalidOperationException(
+                $"The catalog entry for '{request.FileName}' has no checksum; refusing to install unverified.");
+        }
+
         var targetInstallDir = Path.GetFullPath(request.TargetInstallDir);
         var parent = Path.GetDirectoryName(targetInstallDir)
             ?? throw new ArgumentException(
@@ -67,10 +90,21 @@ public sealed class ProductInstaller
             await ArchiveExtractor.ExtractAsync(archivePath, stagingDir, request.ExtractLimits, ct);
 
             progress?.Report(new InstallProgress(0, null, InstallPhase.SmokeTesting, "Running smoke test..."));
-            var (ok, output) = await request.SmokeTest(stagingDir, ct);
-            if (!ok)
+            var smokeTest = await request.SmokeTest(stagingDir, ct);
+            switch (smokeTest)
             {
-                throw new InvalidOperationException($"Smoke test failed:\n{output}");
+                case SmokeTestPassed:
+                {
+                    break;
+                }
+                case SmokeTestFailed failed:
+                {
+                    throw new InvalidOperationException($"Smoke test failed:\n{failed.Reason}");
+                }
+                default:
+                {
+                    throw new UnreachableException();
+                }
             }
 
             var hadExisting = Directory.Exists(targetInstallDir);
@@ -105,9 +139,9 @@ public sealed class ProductInstaller
         }
         finally
         {
-            if (downloadedPath is not null && File.Exists(downloadedPath))
+            if (downloadedPath is not null)
             {
-                try { File.Delete(downloadedPath); } catch { /* best-effort */ }
+                TryDeleteFile(downloadedPath);
             }
         }
 
@@ -121,47 +155,64 @@ public sealed class ProductInstaller
         CancellationToken ct)
     {
         Directory.CreateDirectory(_platform.CacheDir);
-        var partPath = PathSafety.CombineSafe(_platform.CacheDir, request.FileName + ".part");
+        // Unique part file: two concurrent downloads of the same archive must not share a handle.
+        var partPath = PathSafety.CombineSafe(_platform.CacheDir, $"{request.FileName}.{Guid.NewGuid():N}.part");
         var finalPath = PathSafety.CombineSafe(_platform.CacheDir, request.FileName);
 
-        using var response = await _http.GetAsync(
-            request.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
-
-        var total = response.Content.Headers.ContentLength
-            ?? (request.ExpectedSize > 0 ? request.ExpectedSize : (long?)null);
-        var maxAllowed = request.ExpectedSize > 0
-            ? request.ExpectedSize + DownloadSizeTolerance
-            : long.MaxValue;
-
-        await using (var src = await response.Content.ReadAsStreamAsync(ct))
-        await using (var dest = File.Create(partPath))
+        try
         {
-            var buf = new byte[81920];
-            long downloaded = 0;
-            int read;
+            using var response = await _http.GetAsync(
+                request.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            response.EnsureSuccessStatusCode();
 
-            while ((read = await src.ReadAsync(buf, ct)) > 0)
+            var total = response.Content.Headers.ContentLength
+                ?? (request.ExpectedSize > 0 ? request.ExpectedSize : null);
+            var maxAllowed = request.ExpectedSize > 0
+                ? request.ExpectedSize + DownloadSizeTolerance
+                : long.MaxValue;
+
+            await using (var src = await response.Content.ReadAsStreamAsync(ct))
+            await using (var dest = File.Create(partPath))
             {
-                downloaded += read;
-                if (downloaded > maxAllowed)
+                var buf = new byte[81920];
+                long downloaded = 0;
+                int read;
+                var sinceLastReport = Stopwatch.StartNew();
+
+                while ((read = await src.ReadAsync(buf, ct)) > 0)
+                {
+                    downloaded += read;
+                    if (downloaded > maxAllowed)
+                    {
+                        throw new InvalidOperationException(
+                            $"Download exceeds expected size {request.ExpectedSize} bytes (received {downloaded}).");
+                    }
+                    await dest.WriteAsync(buf.AsMemory(0, read), ct);
+
+                    if (sinceLastReport.Elapsed >= ProgressInterval)
+                    {
+                        progress?.Report(new InstallProgress(downloaded, total, InstallPhase.Downloading));
+                        sinceLastReport.Restart();
+                    }
+                }
+
+                progress?.Report(new InstallProgress(downloaded, total, InstallPhase.Downloading));
+
+                if (request.ExpectedSize > 0 && downloaded < request.ExpectedSize - DownloadSizeTolerance)
                 {
                     throw new InvalidOperationException(
-                        $"Download exceeds expected size {request.ExpectedSize} bytes (received {downloaded}).");
+                        $"Download truncated: expected {request.ExpectedSize} bytes, received {downloaded}.");
                 }
-                await dest.WriteAsync(buf.AsMemory(0, read), ct);
-                progress?.Report(new InstallProgress(downloaded, total, InstallPhase.Downloading));
             }
 
-            if (request.ExpectedSize > 0 && downloaded < request.ExpectedSize - DownloadSizeTolerance)
-            {
-                throw new InvalidOperationException(
-                    $"Download truncated: expected {request.ExpectedSize} bytes, received {downloaded}.");
-            }
+            File.Move(partPath, finalPath, true);
+            return finalPath;
         }
-
-        File.Move(partPath, finalPath, overwrite: true);
-        return finalPath;
+        catch
+        {
+            TryDeleteFile(partPath);
+            throw;
+        }
     }
 
     private static async Task VerifyHashAsync(
@@ -174,6 +225,7 @@ public sealed class ProductInstaller
     {
         if (string.IsNullOrEmpty(expectedHash))
         {
+            // Only reachable for unverified (sideloaded) archives — see the guard in InstallCoreAsync.
             return;
         }
 
@@ -181,23 +233,20 @@ public sealed class ProductInstaller
             0, null, InstallPhase.Verifying, $"Verifying {algorithm.Name}..."));
 
         await using var stream = File.OpenRead(path);
-        using var sha = IncrementalHash.CreateHash(algorithm);
+        using var hash = IncrementalHash.CreateHash(algorithm);
         var buf = new byte[81920];
         int read;
 
         while ((read = await stream.ReadAsync(buf, ct)) > 0)
         {
-            sha.AppendData(buf, 0, read);
+            hash.AppendData(buf, 0, read);
         }
 
-        var actual = Convert.ToHexString(sha.GetHashAndReset());
-        if (!actual.Equals(expectedHash.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+        var actual = Convert.ToHexString(hash.GetHashAndReset());
+        if (required && !actual.Equals(expectedHash.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
         {
-            if (required)
-            {
-                throw new InvalidOperationException(
-                    $"Hash mismatch.\nExpected: {expectedHash}\nActual:   {actual}");
-            }
+            throw new InvalidOperationException(
+                $"Hash mismatch.\nExpected: {expectedHash}\nActual:   {actual}");
         }
     }
 
@@ -209,9 +258,21 @@ public sealed class ProductInstaller
         }
         try
         {
-            Directory.Delete(path, recursive: true);
+            Directory.Delete(path, true);
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // best-effort cleanup
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // best-effort cleanup
         }

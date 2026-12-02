@@ -1,5 +1,6 @@
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.State;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Install;
 
@@ -27,24 +28,53 @@ public sealed class BootstrapManager
     /// <summary>
     /// Idempotent: returns immediately if the live environment already has the
     /// PATH entry and the state record agrees. Otherwise writes the env vars,
-    /// creates the stub, points the active link at it, and flips the state flag.
+    /// points the active link at the currently active managed SDK (or at the stub
+    /// when there is none), and flips the state flag.
     /// </summary>
+    /// <remarks>
+    /// Re-running bootstrap (e.g. after the user removed the rc-file block) must not
+    /// repoint the active link at the stub while state still names an active SDK —
+    /// that silently broke <c>dotnet</c> until the next explicit switch.
+    /// </remarks>
     public async Task EnsureAsync(CancellationToken ct = default)
     {
         var state = _stateManager.Load();
         if (state.Bootstrapped && _platform.IsBootstrapped())
         {
+            // Still rewrite the environment block (idempotent; only touches files whose content
+            // changes) so installs bootstrapped by an older version get the current block —
+            // e.g. the fixed PATH guard that previously let entries pile up.
+            await _platform.WriteEnvironmentAsync(_platform.ActiveLinkPath, ct);
             return;
         }
 
         Directory.CreateDirectory(_platform.InstallRoot);
 
-        var stubDir = await _stubManager.EnsureStubAsync(ct);
+        var activeSdkDir = ActiveSdkDir(state.ActiveVersion);
+        var linkTarget = activeSdkDir ?? await _stubManager.EnsureStubAsync(ct);
 
         await _platform.WriteEnvironmentAsync(_platform.ActiveLinkPath, ct);
-        await _platform.CreateOrUpdateLinkAsync(stubDir, ct);
+        await _platform.CreateOrUpdateLinkAsync(linkTarget, ct);
 
-        state.Bootstrapped = true;
-        _stateManager.Save(state);
+        _stateManager.Update(s =>
+        {
+            s.Bootstrapped = true;
+            if (activeSdkDir is null)
+            {
+                s.ActiveVersion = null;
+            }
+        });
+    }
+
+    private string? ActiveSdkDir(string? activeVersion)
+    {
+        if (!PathSafety.IsValidSdkVersion(activeVersion))
+        {
+            return null;
+        }
+
+        var dir = PathSafety.CombineSafe(_platform.InstallRoot, activeVersion);
+
+        return Directory.Exists(dir) ? dir : null;
     }
 }

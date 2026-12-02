@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Process;
 using DevToolsManager.Core.Util;
 
@@ -18,8 +19,12 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
     public LinuxPlatformIntegration(IProcessRunner runner)
     {
         _runner = runner;
-        _dataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME")
-            ?? Path.Combine(_home, ".local", "share");
+        // Per the XDG base directory spec, an unset, empty or relative XDG_DATA_HOME is ignored
+        // (an empty value used to yield a *relative* data dir under the current directory).
+        var xdgDataHome = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
+        _dataHome = !string.IsNullOrEmpty(xdgDataHome) && Path.IsPathFullyQualified(xdgDataHome)
+            ? xdgDataHome
+            : Path.Combine(_home, ".local", "share");
     }
 
     public string DataDir => Path.Combine(_dataHome, "dev-tools-manager");
@@ -33,7 +38,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
     public string IdeSideloadDir => Path.Combine(DataDir, "sideload-ides");
 
     private string ShortcutDir => Path.Combine(DataDir, "shortcuts");
-    private string DesktopAppsDir => Path.Combine(_home, ".local", "share", "applications");
+    private string DesktopAppsDir => Path.Combine(_dataHome, "applications");
 
     public string CurrentRid =>
         RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "linux-arm64" : "linux-x64";
@@ -55,10 +60,59 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var posixBlock = $"""
             {MarkerStart}
             export DOTNET_ROOT={quoted}
-            case ":$PATH:" in *":{quoted}:"*) ;; *) export PATH={quoted}:$PATH ;; esac
+            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
             {MarkerEnd}
             """;
 
+        foreach (var rcFile in RcFiles())
+        {
+            await PatchRcFileAsync(rcFile, posixBlock, MarkerStart, MarkerEnd, ct);
+        }
+
+        await WriteFishConfigAsync(activeLinkPath, ct);
+
+        PrependToProcessPath(activeLinkPath);
+        Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
+    }
+
+    public async ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    {
+        PathSafety.RequireValidFileName(key, nameof(key));
+        var start = $"# >>> dev-tools-manager:{key} >>>";
+        var end = $"# <<< dev-tools-manager:{key} <<<";
+        var quoted = ShellQuote(directory);
+        var posixBlock = $"""
+            {start}
+            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
+            {end}
+            """;
+
+        foreach (var rcFile in RcFiles())
+        {
+            await PatchRcFileAsync(rcFile, posixBlock, start, end, ct);
+        }
+
+        if (Directory.Exists(Path.Combine(_home, ".config", "fish")))
+        {
+            var fishConfDir = Path.Combine(_home, ".config", "fish", "conf.d");
+            Directory.CreateDirectory(fishConfDir);
+            var fishQuoted = FishQuote(directory);
+            await AtomicFile.WriteAllTextAsync(
+                Path.Combine(fishConfDir, $"dev-tools-manager-{key}.fish"),
+                $"""
+                 # dev-tools-manager ({key})
+                 if not contains -- {fishQuoted} $PATH
+                     set -gx PATH {fishQuoted} $PATH
+                 end
+                 """ + "\n",
+                ct);
+        }
+
+        PrependToProcessPath(directory);
+    }
+
+    private List<string> RcFiles()
+    {
         var rcFiles = new List<string>
         {
             Path.Combine(_home, ".profile"),
@@ -71,43 +125,49 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
             rcFiles.Add(zshrc);
         }
 
-        foreach (var rcFile in rcFiles)
-        {
-            await PatchRcFileAsync(rcFile, posixBlock, ct);
-        }
+        return rcFiles;
+    }
 
-        await WriteFishConfigAsync(activeLinkPath, ct);
-
+    private static void PrependToProcessPath(string directory)
+    {
         var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        if (!procPath.Contains(activeLinkPath, StringComparison.Ordinal))
+        if (!PathSafety.PathListContains(procPath, directory, ':'))
         {
             Environment.SetEnvironmentVariable(
                 "PATH",
-                string.IsNullOrEmpty(procPath) ? activeLinkPath : $"{activeLinkPath}:{procPath}");
+                string.IsNullOrEmpty(procPath) ? directory : $"{directory}:{procPath}");
         }
-        Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
     }
 
-    private static async ValueTask PatchRcFileAsync(string path, string block, CancellationToken ct)
+    private static async ValueTask PatchRcFileAsync(
+        string rcPath, string block, string markerStart, string markerEnd, CancellationToken ct)
     {
+        // Dotfile managers (stow, chezmoi, home-manager, ...) symlink rc files into $HOME.
+        // Write through to the real file; replacing the link with a regular file would
+        // silently detach it from the user's dotfiles repository.
+        // (ResolveLinkTarget throws for a missing file, so only ask when it is a link.)
+        var path = FileSystemLinks.IsLink(rcPath)
+            ? new FileInfo(rcPath).ResolveLinkTarget(true)?.FullName ?? rcPath
+            : rcPath;
         var existing = File.Exists(path) ? await File.ReadAllTextAsync(path, ct) : "";
 
         string updated;
-        var startIdx = existing.IndexOf(MarkerStart, StringComparison.Ordinal);
-        var endIdx = existing.IndexOf(MarkerEnd, StringComparison.Ordinal);
+        var startIdx = existing.IndexOf(markerStart, StringComparison.Ordinal);
+        var endIdx = existing.IndexOf(markerEnd, StringComparison.Ordinal);
 
         if (startIdx >= 0 && endIdx >= 0 && endIdx > startIdx)
         {
-            updated = existing[..startIdx] + block + existing[(endIdx + MarkerEnd.Length)..];
+            updated = existing[..startIdx] + block + existing[(endIdx + markerEnd.Length)..];
         }
         else
         {
             updated = existing.TrimEnd() + Environment.NewLine + Environment.NewLine + block + Environment.NewLine;
         }
 
-        var tmp = path + ".tmp";
-        await File.WriteAllTextAsync(tmp, updated, ct);
-        File.Move(tmp, path, overwrite: true);
+        if (updated != existing)
+        {
+            await AtomicFile.WriteAllTextAsync(path, updated, ct);
+        }
     }
 
     private async ValueTask WriteFishConfigAsync(string activeLinkPath, CancellationToken ct)
@@ -130,9 +190,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
              """ + "\n";
 
         var fishConfFile = Path.Combine(fishConfDir, "dev-tools-manager.fish");
-        var tmp = fishConfFile + ".tmp";
-        await File.WriteAllTextAsync(tmp, content, ct);
-        File.Move(tmp, fishConfFile, overwrite: true);
+        await AtomicFile.WriteAllTextAsync(fishConfFile, content, ct);
     }
 
     public ValueTask CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
@@ -151,12 +209,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
 
         Directory.CreateDirectory(DataDir);
-
-        if (File.Exists(ActiveLinkPath) || Directory.Exists(ActiveLinkPath))
-        {
-            File.Delete(ActiveLinkPath);
-        }
-
+        FileSystemLinks.RemoveLink(ActiveLinkPath); // also handles a dangling link
         File.CreateSymbolicLink(ActiveLinkPath, fullTarget);
         return ValueTask.CompletedTask;
     }
@@ -183,12 +236,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var productRoot = PathSafety.CombineSafe(IdeInstallRoot, productSlug);
         Directory.CreateDirectory(productRoot);
         var linkPath = Path.Combine(productRoot, "active");
-
-        if (File.Exists(linkPath) || Directory.Exists(linkPath))
-        {
-            File.Delete(linkPath);
-        }
-
+        FileSystemLinks.RemoveLink(linkPath); // also handles a dangling link
         File.CreateSymbolicLink(linkPath, fullTarget);
         return ValueTask.CompletedTask;
     }
@@ -209,6 +257,8 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         //    the .NET SDK we manage.
         var wrapperPath = Path.Combine(ShortcutDir, $"{slug}-launcher.sh");
         var quotedActive = ShellQuote(ActiveLinkPath);
+        var quotedNodeBin = ShellQuote(Path.Combine(
+            IdeInstallRoot, IdeProductInfo.Slug(IdeProduct.NodeJs), "active", "bin"));
         var quotedExec = ShellQuote(spec.ExecutablePath);
         var wrapperContent = $"""
             #!/bin/sh
@@ -218,12 +268,14 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
                 export DOTNET_ROOT="$active"
                 case ":$PATH:" in *":$active:"*) ;; *) export PATH="$active:$PATH" ;; esac
             fi
+            node_bin={quotedNodeBin}
+            if [ -d "$node_bin" ]; then
+                case ":$PATH:" in *":$node_bin:"*) ;; *) export PATH="$node_bin:$PATH" ;; esac
+            fi
             exec {quotedExec} "$@"
             """ + "\n";
 
-        var wrapperTmp = wrapperPath + ".tmp";
-        await File.WriteAllTextAsync(wrapperTmp, wrapperContent, ct);
-        File.Move(wrapperTmp, wrapperPath, overwrite: true);
+        await AtomicFile.WriteAllTextAsync(wrapperPath, wrapperContent, ct);
         File.SetUnixFileMode(wrapperPath,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
             UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
@@ -237,17 +289,15 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
             Type=Application
             Name={DesktopEscape(spec.DisplayName)}
             Comment={DesktopEscape(spec.Comment)}
-            Exec="{wrapperPath}" %f
-            Icon={spec.IconPath}
+            Exec={DesktopExecQuote(wrapperPath)} %f
+            Icon={DesktopEscape(spec.IconPath)}
             Terminal=false
             Categories=Development;IDE;
             StartupWMClass={spec.StartupWmClass}
             StartupNotify=true
             """ + "\n";
 
-        var desktopTmp = desktopPath + ".tmp";
-        await File.WriteAllTextAsync(desktopTmp, desktopContent, ct);
-        File.Move(desktopTmp, desktopPath, overwrite: true);
+        await AtomicFile.WriteAllTextAsync(desktopPath, desktopContent, ct);
 
         // 3. Best-effort: refresh the desktop database so the menu picks up the new entry
         //    immediately. Non-fatal if update-desktop-database isn't installed.
@@ -255,7 +305,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         {
             await _runner.RunAsync("update-desktop-database", [DesktopAppsDir], 10, ct);
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
             // ignore: tool not present, menu refreshes on next session anyway
         }
@@ -271,14 +321,8 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var wrapperPath = Path.Combine(ShortcutDir, $"{slug}-launcher.sh");
         var desktopPath = Path.Combine(DesktopAppsDir, $"dev-tools-{slug}.desktop");
 
-        if (File.Exists(wrapperPath))
-        {
-            try { File.Delete(wrapperPath); } catch { /* best-effort */ }
-        }
-        if (File.Exists(desktopPath))
-        {
-            try { File.Delete(desktopPath); } catch { /* best-effort */ }
-        }
+        TryDeleteFile(wrapperPath);
+        TryDeleteFile(desktopPath);
 
         return ValueTask.CompletedTask;
     }
@@ -327,6 +371,33 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
             }
         }
         return false;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // best-effort
+        }
+    }
+
+    /// <summary>
+    /// Quotes one argument of a .desktop <c>Exec=</c> key: inside double quotes, <c>"</c>, <c>`</c>,
+    /// <c>$</c> and <c>\</c> must be backslash-escaped, then the whole value gets the regular
+    /// string-value escaping (which doubles those backslashes).
+    /// </summary>
+    private static string DesktopExecQuote(string arg)
+    {
+        var quoted = arg
+            .Replace("\\", "\\\\")
+            .Replace("\"", "\\\"")
+            .Replace("`", "\\`")
+            .Replace("$", "\\$");
+        return DesktopEscape($"\"{quoted}\"");
     }
 
     private static string ShellQuote(string value) =>
