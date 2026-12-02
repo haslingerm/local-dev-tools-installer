@@ -1,0 +1,15 @@
+<Project>
+  <!-- Settings shared by every project in the solution. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <!--
+      .NET 11 runtime async: the compiler emits async methods as runtime-async
+      methods (no compiler-generated state machines); the runtime handles
+      suspension/resumption itself. Smaller IL, fewer allocations, better stacks.
+    -->
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+</Project>

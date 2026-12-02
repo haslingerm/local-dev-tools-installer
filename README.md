@@ -1,6 +1,6 @@
 # Dev Tools Manager
 
-Dev Tools Manager is a desktop app (Avalonia, .NET 10) that installs and manages local developer tools without admin rights.
+Dev Tools Manager is a desktop app (Avalonia, .NET 11) that installs and manages local developer tools without admin rights.
 
 It currently supports:
 - .NET SDK
@@ -31,9 +31,12 @@ Release artifacts are currently published for:
 - `DevToolsManager.App` — Avalonia desktop UI
 - `DevToolsManager.Core` — catalog, install, discovery, state, platform integration logic
 
+Shared build settings live in `Directory.Build.props` (target framework `net11.0`, nullable,
+lock files, and .NET 11 runtime async via `<Features>runtime-async=on</Features>`).
+
 ## Run from source
 
-Prerequisite: .NET SDK 10.x
+Prerequisite: .NET SDK 11.x (pinned via `global.json`)
 
 ```bash
 dotnet restore DevToolsManager.slnx --locked-mode
