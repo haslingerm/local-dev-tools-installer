@@ -76,4 +76,36 @@ public sealed class CatalogAndSideloadTests
         var entry = Assert.Single(entries);
         Assert.Equal("11.0.100", entry.Version);
     }
+
+    [Theory]
+    [InlineData("Rider-2026.1.1.win.zip", "2026.1.1", "win-x64")]
+    [InlineData("Rider-2026.1.1-aarch64.win.zip", "2026.1.1", "win-arm64")]
+    [InlineData("Rider-2026.1.tar.gz", "2026.1", "linux-x64")]
+    [InlineData("WebStorm-2026.1-aarch64.tar.gz", "2026.1", "linux-arm64")]
+    public void IdeSideload_DerivesPlatformFromFileName(string fileName, string version, string rid)
+    {
+        var prefix = fileName.StartsWith("Rider-") ? "Rider-" : "WebStorm-";
+        var product = prefix == "Rider-" ? JetBrainsProduct.Rider : JetBrainsProduct.WebStorm;
+
+        var entry = IdeSideloadScanner.TryParse(fileName, prefix, product);
+
+        Assert.NotNull(entry);
+        Assert.Equal(version, entry.Version);
+        Assert.Equal(rid, entry.Rid);
+    }
+
+    [Fact]
+    public void IdeSideload_IgnoresArchivesForOtherPlatforms()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path); // linux-x64
+        Directory.CreateDirectory(platform.IdeSideloadDir);
+        File.WriteAllText(Path.Combine(platform.IdeSideloadDir, "Rider-2026.1.win.zip"), "");
+        File.WriteAllText(Path.Combine(platform.IdeSideloadDir, "Rider-2026.2-aarch64.tar.gz"), "");
+        File.WriteAllText(Path.Combine(platform.IdeSideloadDir, "Rider-2026.3.tar.gz"), "");
+
+        var entries = new IdeSideloadScanner(platform).Scan().Where(e => e.Path.StartsWith(temp.Path)).ToList();
+
+        Assert.Equal("2026.3", Assert.Single(entries).Version);
+    }
 }
