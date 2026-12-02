@@ -10,6 +10,7 @@ using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Sideload;
 using DevToolsManager.Core.State;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.App.ViewModels;
 
@@ -77,7 +78,7 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
         var installed = _discovery.Scan(Product, active);
         var current = installed
             .OrderByDescending(i => i.IsActive)
-            .ThenByDescending(i => ParseVersion(i.Version))
+            .ThenByDescending(i => i.Version, VersionComparer.Instance)
             .FirstOrDefault();
 
         if (current is null)
@@ -128,11 +129,6 @@ public abstract class JetBrainsTabViewModel : ProductTabViewModel
         }
     }
 
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
-    }
 }
 
 public sealed class RiderTabViewModel : JetBrainsTabViewModel

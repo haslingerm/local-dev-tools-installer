@@ -9,6 +9,7 @@ using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.State;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.App.ViewModels;
 
@@ -58,12 +59,7 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
     protected override async Task LoadStateAsync(CancellationToken ct)
     {
         var entries = await _catalog.GetIndexAsync(ct);
-        var latestChannel = entries
-            .OrderByDescending(e => ParseChannel(e.ChannelVersion))
-            .FirstOrDefault(e => string.Equals(e.SupportPhase, "active", StringComparison.OrdinalIgnoreCase)
-                                 || string.Equals(e.SupportPhase, "preview", StringComparison.OrdinalIgnoreCase)
-                                 || string.Equals(e.SupportPhase, "go-live", StringComparison.OrdinalIgnoreCase))
-            ?? entries.OrderByDescending(e => ParseChannel(e.ChannelVersion)).FirstOrDefault();
+        var latestChannel = DotnetReleaseSelector.LatestStableChannel(entries);
 
         if (latestChannel is null)
         {
@@ -84,9 +80,7 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
             return;
         }
 
-        _latestRelease = releases
-            .OrderByDescending(r => ParseVersion(r.Version))
-            .FirstOrDefault();
+        _latestRelease = DotnetReleaseSelector.LatestSdk(releases);
 
         if (_latestRelease is null)
         {
@@ -104,7 +98,7 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
             .ToList();
 
         var installed = managed
-            .OrderByDescending(s => ParseVersion(s.Version))
+            .OrderByDescending(s => s.Version, VersionComparer.Instance)
             .FirstOrDefault();
 
         if (installed is null)
@@ -141,17 +135,5 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
         {
             await _switcher.SwitchDefaultAsync(installed, ct);
         }
-    }
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v.Split('-')[0], out var parsed);
-        return parsed ?? new Version(0, 0);
-    }
-
-    private static Version ParseChannel(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
     }
 }

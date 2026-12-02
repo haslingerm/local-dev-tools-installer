@@ -32,7 +32,9 @@ public sealed class IdeSideloadScanner
         {
             ScanDirectory(_platform.IdeSideloadDir, results);
         }
-        return results;
+
+        // First occurrence wins (exe dir before sideload dir) so consumers can key by version.
+        return results.DistinctBy(e => (e.Product, e.Version.ToLowerInvariant())).ToList();
     }
 
     private static void ScanDirectory(string dir, List<IdeSideloadEntry> results)

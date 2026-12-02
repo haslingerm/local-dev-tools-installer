@@ -11,6 +11,7 @@ using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.State;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.App.ViewModels;
 
@@ -36,7 +37,6 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     private readonly SdkUninstaller _sdkUninstaller;
     private readonly IdeUninstaller _ideUninstaller;
     private readonly StateManager _stateManager;
-    private readonly Action _onSdkChanged;
 
     [ObservableProperty]
     private ObservableCollection<CleanupGroupViewModel> _groups = [];
@@ -47,7 +47,12 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isLoading;
 
+    /// <summary>Result of the last removal (e.g. which version became active).</summary>
+    [ObservableProperty]
+    private string _statusMessage = "";
+
     private CancellationTokenSource? _confirmCts;
+    private CleanupItemViewModel? _confirmingItem;
     private CancellationTokenSource? _sizeCts;
 
     public CleanupTabViewModel(
@@ -55,15 +60,13 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         IdeDiscovery ideDiscovery,
         SdkUninstaller sdkUninstaller,
         IdeUninstaller ideUninstaller,
-        StateManager stateManager,
-        Action onSdkChanged)
+        StateManager stateManager)
     {
         _sdkDiscovery = sdkDiscovery;
         _ideDiscovery = ideDiscovery;
         _sdkUninstaller = sdkUninstaller;
         _ideUninstaller = ideUninstaller;
         _stateManager = stateManager;
-        _onSdkChanged = onSdkChanged;
     }
 
     [RelayCommand]
@@ -85,10 +88,9 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
                 .ToList();
 
             var sdkGroup = new CleanupGroupViewModel(".NET SDKs");
-            foreach (var sdk in sdks.OrderByDescending(s => ParseVersion(s.Version)))
+            foreach (var sdk in sdks.OrderByDescending(s => s.Version, VersionComparer.Instance))
             {
-                sdkGroup.Items.Add(new CleanupItemViewModel(
-                    CleanupItemKind.Sdk, sdk.Version, sdk.IsActive, sdk.InstallPath, sdk));
+                sdkGroup.Items.Add(new CleanupItemViewModel(sdk));
             }
 
             var groups = new List<CleanupGroupViewModel> { sdkGroup };
@@ -100,16 +102,15 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
                     state.ActiveIdes.TryGetValue(JetBrainsProductInfo.Code(product), out var v) ? v : null);
 
                 var group = new CleanupGroupViewModel(JetBrainsProductInfo.DisplayName(product));
-                foreach (var ide in ides.OrderByDescending(i => ParseVersion(i.Version)))
+                foreach (var ide in ides)
                 {
-                    group.Items.Add(new CleanupItemViewModel(
-                        CleanupItemKind.Ide, ide.Version, ide.IsActive, ide.InstallPath, ide));
+                    group.Items.Add(new CleanupItemViewModel(ide));
                 }
                 groups.Add(group);
             }
 
             Groups = new ObservableCollection<CleanupGroupViewModel>(groups);
-            _ = Task.Run(() => ComputeSizesAsync(groups, sizeCt), sizeCt);
+            _ = Task.Run(() => ComputeSizes(groups, sizeCt), sizeCt);
         }
         finally
         {
@@ -117,7 +118,7 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         }
     }
 
-    private async Task ComputeSizesAsync(IReadOnlyList<CleanupGroupViewModel> groups, CancellationToken ct)
+    private void ComputeSizes(IReadOnlyList<CleanupGroupViewModel> groups, CancellationToken ct)
     {
         long total = 0;
         foreach (var group in groups)
@@ -162,44 +163,37 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     [RelayCommand]
     private async Task RemoveAsync(CleanupItemViewModel item)
     {
-        if (item.IsActive || item.IsRemoving) return;
+        if (item.IsActive || item.IsRemoving)
+        {
+            return;
+        }
 
         if (!item.IsConfirming)
         {
-            item.IsConfirming = true;
-            _confirmCts?.Cancel();
-            _confirmCts = new CancellationTokenSource();
-            var token = _confirmCts.Token;
-            try
-            {
-                await Task.Delay(2000, token);
-                if (!token.IsCancellationRequested)
-                {
-                    item.IsConfirming = false;
-                }
-            }
-            catch (OperationCanceledException) { /* superseded by a second click */ }
+            await ArmConfirmationAsync(item);
             return;
         }
 
         // Second click within the window → real removal.
-        _confirmCts?.Cancel();
-        item.IsConfirming = false;
+        DisarmConfirmation();
         item.IsRemoving = true;
         item.StatusMessage = "Removing…";
+        StatusMessage = "";
 
         try
         {
-            if (item.Kind == CleanupItemKind.Sdk && item.Payload is SdkInfo sdk)
+            var outcome = await (item.Install switch
             {
-                var all = _sdkDiscovery.Scan(activeVersion: null);
-                await _sdkUninstaller.UninstallAsync(sdk, all);
-                _onSdkChanged();
-            }
-            else if (item.Kind == CleanupItemKind.Ide && item.Payload is IdeInfo ide)
+                SdkInfo sdk => _sdkUninstaller.UninstallAsync(sdk, _sdkDiscovery.Scan(null)),
+                IdeInfo ide => _ideUninstaller.UninstallAsync(ide),
+            });
+
+            StatusMessage = outcome switch
             {
-                await _ideUninstaller.UninstallAsync(ide);
-            }
+                ActiveUnchanged => $"Removed {item.Version}.",
+                ActiveSwitched switched => $"Removed {item.Version}; {switched.Version} is now active.",
+                ActiveCleared => $"Removed {item.Version}; no other version is left.",
+            };
             await RefreshAsync(CancellationToken.None);
         }
         catch (Exception ex)
@@ -209,9 +203,39 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         }
     }
 
-    private static Version ParseVersion(string v)
+    /// <summary>
+    /// First click: show "Confirm?" for two seconds. Only one row can be armed at a time —
+    /// arming another row disarms the previous one (it used to stay stuck in "Confirm?" and
+    /// then delete on its next single click).
+    /// </summary>
+    private async Task ArmConfirmationAsync(CleanupItemViewModel item)
     {
-        Version.TryParse(v.Split('-')[0], out var parsed);
-        return parsed ?? new Version(0, 0);
+        DisarmConfirmation();
+        _confirmCts = new CancellationTokenSource();
+        _confirmingItem = item;
+        item.IsConfirming = true;
+
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), _confirmCts.Token);
+            DisarmConfirmation();
+        }
+        catch (OperationCanceledException)
+        {
+            // superseded by a second click or by arming another row
+        }
+    }
+
+    private void DisarmConfirmation()
+    {
+        _confirmCts?.Cancel();
+        _confirmCts?.Dispose();
+        _confirmCts = null;
+
+        if (_confirmingItem is not null)
+        {
+            _confirmingItem.IsConfirming = false;
+            _confirmingItem = null;
+        }
     }
 }

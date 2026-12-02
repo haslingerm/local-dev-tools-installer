@@ -12,6 +12,7 @@ using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Sideload;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.App.ViewModels;
 
@@ -119,7 +120,7 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
             }
 
             var ordered = combined
-                .OrderByDescending(r => ParseVersion(r.Version))
+                .OrderByDescending(r => r.Version, VersionComparer.Instance)
                 .Select(r => new IdeReleaseItemViewModel(r));
 
             Releases = new ObservableCollection<IdeReleaseItemViewModel>(ordered);
@@ -152,7 +153,7 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
             item.ProgressPercent = p.Percent ?? 0;
             item.StatusMessage = p.Phase switch
             {
-                InstallPhase.Downloading => $"Downloading… {p.Percent:F0}%",
+                InstallPhase.Downloading => ProductTabViewModel.FormatDownloadProgress(p),
                 InstallPhase.Verifying => "Verifying SHA-256…",
                 InstallPhase.Extracting => "Extracting…",
                 InstallPhase.SmokeTesting => "Smoke testing…",
@@ -178,11 +179,5 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
         {
             item.IsInstalling = false;
         }
-    }
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
     }
 }

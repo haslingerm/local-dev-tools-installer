@@ -30,6 +30,7 @@ Release artifacts are currently published for:
 
 - `DevToolsManager.App` — Avalonia desktop UI
 - `DevToolsManager.Core` — catalog, install, discovery, state, platform integration logic
+- `DevToolsManager.Core.Tests` — xUnit v3 tests (NSubstitute for platform/process doubles)
 
 Shared build settings live in `Directory.Build.props` (target framework `net11.0`, nullable,
 lock files, and .NET 11 runtime async via `<Features>runtime-async=on</Features>`).
@@ -42,7 +43,11 @@ Prerequisite: .NET SDK 11.x (pinned via `global.json`)
 dotnet restore DevToolsManager.slnx --locked-mode
 dotnet build DevToolsManager.slnx -c Release
 dotnet run --project DevToolsManager.App/DevToolsManager.App.csproj
+dotnet test   # Microsoft.Testing.Platform runner, configured in global.json
 ```
+
+The Linux integration tests run against a sandboxed `HOME`/`XDG_DATA_HOME`; they never touch
+your real shell rc files.
 
 ## Build release binaries locally
 

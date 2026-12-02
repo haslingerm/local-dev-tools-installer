@@ -7,7 +7,7 @@ namespace DevToolsManager.Core.Install;
 /// </summary>
 public sealed class IdeSmokeTest
 {
-    public async ValueTask<(bool ok, string output)> TestInstallAsync(
+    public async ValueTask<SmokeTestResult> TestInstallAsync(
         string ideRoot,
         string expectedBuild,
         CancellationToken ct = default)
@@ -15,23 +15,25 @@ public sealed class IdeSmokeTest
         var path = Path.Combine(ideRoot, "build.txt");
         if (!File.Exists(path))
         {
-            return (false, $"build.txt not found at {path}");
+            return new SmokeTestFailed($"build.txt not found at {path}");
         }
 
         var actual = (await File.ReadAllTextAsync(path, ct)).Trim();
         if (string.IsNullOrEmpty(actual))
         {
-            return (false, $"build.txt at {path} is empty.");
+            return new SmokeTestFailed($"build.txt at {path} is empty.");
         }
 
         // The catalog's `build` field omits the product prefix (e.g. "261.23567.144"),
         // while build.txt in the archive includes it ("RD-261.23567.144").
         // Substring match handles both cases without needing per-product knowledge.
+        // Unmatched sideloads have no expected build (""), which matches any build.txt.
         if (!actual.Contains(expectedBuild, StringComparison.OrdinalIgnoreCase))
         {
-            return (false,
+            return new SmokeTestFailed(
                 $"build.txt mismatch. Expected to contain '{expectedBuild}', got '{actual}'.");
         }
-        return (true, actual);
+
+        return new SmokeTestPassed(actual);
     }
 }

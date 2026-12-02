@@ -26,6 +26,7 @@ public partial class CatalogPageViewModel : ViewModelBase
     private readonly IPlatformIntegration _platform;
     private readonly StateManager _stateManager;
     private readonly BootstrapManager _bootstrap;
+    private readonly SdkUninstaller _switcher;
 
     [ObservableProperty]
     private ObservableCollection<ReleaseChannelViewModel> _channels = [];
@@ -43,7 +44,8 @@ public partial class CatalogPageViewModel : ViewModelBase
         SideloadScanner sideloadScanner,
         IPlatformIntegration platform,
         StateManager stateManager,
-        BootstrapManager bootstrap)
+        BootstrapManager bootstrap,
+        SdkUninstaller switcher)
     {
         _catalog = catalog;
         _installer = installer;
@@ -52,6 +54,7 @@ public partial class CatalogPageViewModel : ViewModelBase
         _platform = platform;
         _stateManager = stateManager;
         _bootstrap = bootstrap;
+        _switcher = switcher;
     }
 
     public bool HasLoaded { get; private set; }
@@ -162,6 +165,7 @@ public partial class CatalogPageViewModel : ViewModelBase
 
         channel.IsLoading = true;
         channel.IsExpanded = true;
+        channel.StatusMessage = "";
         try
         {
             var state = _stateManager.Load();
@@ -253,7 +257,7 @@ public partial class CatalogPageViewModel : ViewModelBase
             item.ProgressPercent = p.Percent ?? 0;
             item.StatusMessage = p.Phase switch
             {
-                InstallPhase.Downloading => $"Downloading... {p.Percent:F0}%",
+                InstallPhase.Downloading => ProductTabViewModel.FormatDownloadProgress(p),
                 InstallPhase.Verifying => "Verifying SHA-512...",
                 InstallPhase.Extracting => "Extracting...",
                 InstallPhase.SmokeTesting => "Running smoke test...",
@@ -270,6 +274,20 @@ public partial class CatalogPageViewModel : ViewModelBase
             await _installer.InstallAsync(item.Release, progress, ct);
             item.IsInstalled = true;
             item.StatusMessage = "Installed successfully.";
+
+            // With no active SDK (fresh machine: the active link points at the stub) the UI
+            // offers no other way to activate this install, so make it the default.
+            if (_stateManager.Load().ActiveVersion is null)
+            {
+                var installed = _discovery.Scan(null).FirstOrDefault(s =>
+                    s.Source == SdkSource.Managed &&
+                    string.Equals(s.Version, item.Release.Version, StringComparison.OrdinalIgnoreCase));
+                if (installed is not null)
+                {
+                    await _switcher.SwitchDefaultAsync(installed, ct);
+                    item.StatusMessage = "Installed successfully and set as default.";
+                }
+            }
         }
         catch (Exception ex)
         {

@@ -1,4 +1,3 @@
-using System.Net.Http.Headers;
 using System.Text.Json;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
@@ -9,7 +8,6 @@ namespace DevToolsManager.Core.Catalog;
 public sealed class ReleasesCatalogClient
 {
     private const string IndexUrl = "https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json";
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(24);
     private static readonly JsonSerializerOptions JsonOpts = new() { PropertyNameCaseInsensitive = true };
 
     private readonly HttpClient _http;
@@ -94,57 +92,6 @@ public sealed class ReleasesCatalogClient
         return releases;
     }
 
-    private async Task<string> FetchWithCacheAsync(string cacheKey, string url, CancellationToken ct)
-    {
-        Directory.CreateDirectory(_platform.CacheDir);
-        var cachePath = PathSafety.CombineSafe(_platform.CacheDir, cacheKey);
-        var etagPath = cachePath + ".etag";
-
-        if (File.Exists(cachePath))
-        {
-            var lastWrite = File.GetLastWriteTimeUtc(cachePath);
-            if (DateTime.UtcNow - lastWrite < CacheTtl)
-            {
-                return await File.ReadAllTextAsync(cachePath, ct);
-            }
-        }
-
-        try
-        {
-            var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (File.Exists(cachePath) && File.Exists(etagPath))
-            {
-                var etag = (await File.ReadAllTextAsync(etagPath, ct)).Trim();
-                if (!string.IsNullOrEmpty(etag))
-                {
-                    try { request.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(etag, true)); }
-                    catch (FormatException) { /* corrupt etag — fetch fresh */ }
-                }
-            }
-
-            var response = await _http.SendAsync(request, ct);
-
-            if (response.StatusCode == System.Net.HttpStatusCode.NotModified && File.Exists(cachePath))
-            {
-                File.SetLastWriteTimeUtc(cachePath, DateTime.UtcNow);
-                return await File.ReadAllTextAsync(cachePath, ct);
-            }
-
-            response.EnsureSuccessStatusCode();
-            var content = await response.Content.ReadAsStringAsync(ct);
-            await File.WriteAllTextAsync(cachePath, content, ct);
-
-            var responseEtag = response.Headers.ETag?.Tag;
-            if (responseEtag is not null)
-            {
-                await File.WriteAllTextAsync(etagPath, responseEtag, ct);
-            }
-
-            return content;
-        }
-        catch (HttpRequestException) when (File.Exists(cachePath))
-        {
-            return await File.ReadAllTextAsync(cachePath, ct);
-        }
-    }
+    private Task<string> FetchWithCacheAsync(string cacheKey, string url, CancellationToken ct) =>
+        CatalogCache.FetchAsync(_http, _platform.CacheDir, cacheKey, url, useEtag: true, ct);
 }

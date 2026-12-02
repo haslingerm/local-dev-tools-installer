@@ -84,9 +84,7 @@ public sealed class IdeInstaller
         var activeRoot = Path.Combine(productRoot, "active");
         await _platform.CreateOrUpdateShortcutAsync(BuildShortcutSpec(release.Product, activeRoot), ct);
 
-        var state = _stateManager.Load();
-        state.ActiveIdes[JetBrainsProductInfo.Code(release.Product)] = release.Version;
-        _stateManager.Save(state);
+        _stateManager.Update(s => s.ActiveIdes[JetBrainsProductInfo.Code(release.Product)] = release.Version);
 
         return installedDir;
     }
@@ -139,11 +137,7 @@ public sealed class IdeInstaller
                         "Close it before installing or updating.");
                 }
             }
-            catch (InvalidOperationException)
-            {
-                throw;
-            }
-            catch
+            catch (Exception ex) when (ex is not InvalidOperationException)
             {
                 // best-effort detection; never block install due to a probe error.
             }

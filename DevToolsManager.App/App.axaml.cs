@@ -49,8 +49,7 @@ public partial class App : Application
         var liveBootstrapped = platform.IsBootstrapped();
         if (state.Bootstrapped != liveBootstrapped)
         {
-            state.Bootstrapped = liveBootstrapped;
-            stateManager.Save(state);
+            stateManager.Update(s => s.Bootstrapped = liveBootstrapped);
         }
 
         return services.GetRequiredService<MainWindowViewModel>();
@@ -96,12 +95,7 @@ public partial class App : Application
         sc.AddSingleton<IdeSideloadScanner>();
         sc.AddSingleton<StubManager>();
         sc.AddSingleton<BootstrapManager>();
-        sc.AddSingleton(p => new SdkUninstaller(
-            p.GetRequiredService<IPlatformIntegration>(),
-            p.GetRequiredService<IProcessRunner>(),
-            p.GetRequiredService<SdkDiscovery>(),
-            p.GetRequiredService<StateManager>(),
-            p.GetRequiredService<StubManager>()));
+        sc.AddSingleton<SdkUninstaller>();
         sc.AddSingleton<IdeUninstaller>();
 
         sc.AddTransient<CatalogPageViewModel>();
@@ -109,13 +103,7 @@ public partial class App : Application
         sc.AddTransient<DotnetTabViewModel>();
         sc.AddTransient<RiderTabViewModel>();
         sc.AddTransient<WebStormTabViewModel>();
-        sc.AddTransient<CleanupTabViewModel>(p => new CleanupTabViewModel(
-            p.GetRequiredService<SdkDiscovery>(),
-            p.GetRequiredService<IdeDiscovery>(),
-            p.GetRequiredService<SdkUninstaller>(),
-            p.GetRequiredService<IdeUninstaller>(),
-            p.GetRequiredService<StateManager>(),
-            onSdkChanged: () => { /* Cleanup tab self-refreshes */ }));
+        sc.AddTransient<CleanupTabViewModel>();
         sc.AddTransient<MainWindowViewModel>();
 
         return sc.BuildServiceProvider();

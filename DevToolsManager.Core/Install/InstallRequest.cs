@@ -1,5 +1,4 @@
 using System.Security.Cryptography;
-using DevToolsManager.Core.Models;
 
 namespace DevToolsManager.Core.Install;
 
@@ -15,7 +14,7 @@ namespace DevToolsManager.Core.Install;
 /// <param name="HashAlgorithm">Algorithm matching ExpectedHash (SHA-512 for .NET, SHA-256 for JetBrains).</param>
 /// <param name="ExpectedSize">Expected size in bytes; 0 disables size enforcement.</param>
 /// <param name="IsHashVerified">
-/// True when the hash came from a trusted catalog (will hard-fail on mismatch).
+/// True when the hash came from a trusted catalog (will hard-fail on mismatch or when the hash is missing).
 /// False for sideloaded archives we couldn't match against any catalog entry.
 /// </param>
 /// <param name="SideloadPath">If set, use this local archive instead of downloading.</param>
@@ -24,7 +23,7 @@ namespace DevToolsManager.Core.Install;
 /// </param>
 /// <param name="SmokeTest">
 /// Run after extraction (against the staging dir) to validate the install before swap.
-/// Returns (ok, output) where output is shown to the user on failure.
+/// A <see cref="SmokeTestFailed"/> reason is shown to the user.
 /// </param>
 /// <param name="ExtractLimits">
 /// Bounded-extract limits. Pass null to skip bounds (only safe when IsHashVerified is true).
@@ -41,6 +40,6 @@ public sealed record InstallRequest(
     bool IsHashVerified,
     string? SideloadPath,
     string TargetInstallDir,
-    Func<string, CancellationToken, ValueTask<(bool ok, string output)>> SmokeTest,
+    Func<string, CancellationToken, ValueTask<SmokeTestResult>> SmokeTest,
     ArchiveExtractionLimits? ExtractLimits = null,
     string CompletionMessage = "Installed successfully.");

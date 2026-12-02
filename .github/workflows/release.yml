@@ -37,7 +37,11 @@ jobs:
 
       - name: Restore dependencies
         run: |
-          dotnet restore DevToolsManager.App/DevToolsManager.App.csproj --locked-mode
+          dotnet restore DevToolsManager.slnx --locked-mode
+
+      - name: Test
+        run: |
+          dotnet test --solution DevToolsManager.slnx --no-restore
 
       - name: Publish linux-x64
         run: |

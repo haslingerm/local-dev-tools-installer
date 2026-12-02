@@ -131,6 +131,14 @@ public abstract partial class ProductTabViewModel : ViewModelBase
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        // Tab entry triggers a refresh. Doing that mid-install used to reset the tab to
+        // "Loading", hide the progress and re-enable the install button, which allowed a
+        // second concurrent install of the same archive.
+        if (IsInstalling)
+        {
+            return;
+        }
+
         Status = ProductInstallStatus.Loading;
         ErrorMessage = "";
         try
@@ -151,7 +159,7 @@ public abstract partial class ProductTabViewModel : ViewModelBase
     [RelayCommand]
     public async Task InstallLatestAsync(CancellationToken ct)
     {
-        if (LatestVersion is null)
+        if (LatestVersion is null || IsInstalling)
         {
             return;
         }
@@ -167,7 +175,7 @@ public abstract partial class ProductTabViewModel : ViewModelBase
             ProgressPercent = p.Percent ?? 0;
             ProgressMessage = p.Phase switch
             {
-                InstallPhase.Downloading => $"Downloading… {p.Percent:F0}%",
+                InstallPhase.Downloading => FormatDownloadProgress(p),
                 InstallPhase.Verifying => "Verifying…",
                 InstallPhase.Extracting => "Extracting…",
                 InstallPhase.SmokeTesting => "Running smoke test…",
@@ -220,6 +228,11 @@ public abstract partial class ProductTabViewModel : ViewModelBase
         ShowAllVersions = !ShowAllVersions;
         return ShowAllVersions ? OnAllVersionsExpandedAsync() : Task.CompletedTask;
     }
+
+    /// <summary>"Downloading… 42%", or the downloaded amount when the total size is unknown.</summary>
+    public static string FormatDownloadProgress(InstallProgress p) => p.Percent is { } percent
+        ? $"Downloading… {percent:F0}%"
+        : $"Downloading… {p.Bytes / 1_048_576.0:F0} MB";
 
     /// <summary>Load the latest version + installed-version state. Sets <see cref="Status"/>.</summary>
     protected abstract Task LoadStateAsync(CancellationToken ct);

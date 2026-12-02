@@ -40,12 +40,6 @@ public sealed class IdeDiscovery
             result.Add(new IdeInfo(product, name, dir, name == activeVersion));
         }
 
-        return result.OrderByDescending(i => ParseVersion(i.Version)).ToList();
-    }
-
-    private static Version ParseVersion(string v)
-    {
-        Version.TryParse(v, out var parsed);
-        return parsed ?? new Version(0, 0);
+        return result.OrderByDescending(i => i.Version, VersionComparer.Instance).ToList();
     }
 }
