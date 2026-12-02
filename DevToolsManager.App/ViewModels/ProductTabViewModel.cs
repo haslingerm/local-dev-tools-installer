@@ -79,6 +79,13 @@ public abstract partial class ProductTabViewModel : ViewModelBase
     /// <summary>VM hosted in the "Show all versions" expander. Concrete subclasses supply.</summary>
     public virtual ViewModelBase? AllVersionsBrowser => null;
 
+    public bool HasAllVersionsBrowser => AllVersionsBrowser is not null;
+
+    /// <summary>Optional product-specific panel below the install card (VS Code extensions, pi config).</summary>
+    public virtual ViewModelBase? ExtraPanel => null;
+
+    public bool HasExtraPanel => ExtraPanel is not null;
+
     public bool IsLoading => Status == ProductInstallStatus.Loading;
     public bool IsInstalling => Status == ProductInstallStatus.Installing;
     public bool ShowProgress => IsInstalling;

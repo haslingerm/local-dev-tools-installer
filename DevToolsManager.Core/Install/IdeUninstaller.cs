@@ -36,8 +36,8 @@ public sealed class IdeUninstaller
                 $"Refusing to uninstall '{ide.InstallPath}': path is outside the managed IDE install root.");
         }
 
-        var slug = JetBrainsProductInfo.Slug(ide.Product);
-        var code = JetBrainsProductInfo.Code(ide.Product);
+        var slug = IdeProductInfo.Slug(ide.Product);
+        var code = IdeProductInfo.Code(ide.Product);
 
         UninstallOutcome outcome = new ActiveUnchanged();
         var wasActive = _stateManager.Load().ActiveIdes.TryGetValue(code, out var activeVer)
@@ -56,14 +56,17 @@ public sealed class IdeUninstaller
                 // archives wrap everything in an inner "JetBrains Rider-x.y/" directory, and the
                 // shortcut resolves active/bin/... against the link.
                 await _platform.CreateOrUpdateIdeLinkAsync(
-                    slug, IdeInstaller.ResolveIdeRoot(fallback.InstallPath), ct);
+                    slug, IdeInstaller.ResolveIdeRoot(fallback.InstallPath, ide.Product), ct);
                 _stateManager.Update(s => s.ActiveIdes[code] = fallback.Version);
                 outcome = new ActiveSwitched(fallback.Version);
             }
             else
             {
-                await _platform.RemoveShortcutAsync(
-                    slug, JetBrainsProductInfo.DisplayName(ide.Product), ct);
+                if (IdeProductInfo.HasShortcut(ide.Product))
+                {
+                    await _platform.RemoveShortcutAsync(slug, IdeProductInfo.DisplayName(ide.Product), ct);
+                }
+
                 FileSystemLinks.RemoveLink(Path.Combine(_platform.IdeInstallRoot, slug, "active"));
                 _stateManager.Update(s => s.ActiveIdes.Remove(code));
                 outcome = new ActiveCleared();

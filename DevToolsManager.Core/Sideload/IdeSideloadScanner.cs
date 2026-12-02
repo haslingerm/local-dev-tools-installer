@@ -4,7 +4,7 @@ using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Sideload;
 
-public record IdeSideloadEntry(JetBrainsProduct Product, string Version, string Rid, string Path);
+public record IdeSideloadEntry(IdeProduct Product, string Version, string Rid, string Path);
 
 /// <summary>
 /// Scans for IDE archives placed next to the app executable or in the
@@ -12,15 +12,18 @@ public record IdeSideloadEntry(JetBrainsProduct Product, string Version, string 
 /// JetBrains' default download naming, e.g. <c>Rider-2026.1.1.win.zip</c> or
 /// <c>WebStorm-2026.1.0-aarch64.tar.gz</c>. Only archives for the current platform
 /// (OS from the extension, architecture from the <c>-aarch64</c> suffix) are returned.
+/// VS Code archives use <c>VSCode-&lt;platform&gt;-&lt;version&gt;.zip|.tar.gz</c>, e.g. the
+/// official <c>VSCode-win32-x64-1.148.0.zip</c> or <c>VSCode-linux-x64-1.148.0.tar.gz</c>
+/// (the official Linux download carries no version in its name and must be renamed).
 /// </summary>
 public sealed class IdeSideloadScanner
 {
     private const string Arm64Suffix = "-aarch64";
 
-    private static readonly (string Prefix, JetBrainsProduct Product)[] Prefixes =
+    private static readonly (string Prefix, IdeProduct Product)[] Prefixes =
     [
-        ("Rider-",     JetBrainsProduct.Rider),
-        ("WebStorm-",  JetBrainsProduct.WebStorm),
+        ("Rider-",     IdeProduct.Rider),
+        ("WebStorm-",  IdeProduct.WebStorm),
     ];
 
     private readonly IPlatformIntegration _platform;
@@ -45,8 +48,29 @@ public sealed class IdeSideloadScanner
             .ToList();
     }
 
+    private const string VsCodePrefix = "VSCode-";
+
+    private static readonly (string Platform, string Rid)[] VsCodePlatforms =
+    [
+        ("win32-x64-archive", "win-x64"),
+        ("win32-arm64-archive", "win-arm64"),
+        ("win32-x64", "win-x64"),
+        ("win32-arm64", "win-arm64"),
+        ("linux-x64", "linux-x64"),
+        ("linux-arm64", "linux-arm64"),
+    ];
+
     private static void ScanDirectory(string dir, List<IdeSideloadEntry> results)
     {
+        foreach (var file in Directory.EnumerateFiles(dir, $"{VsCodePrefix}*"))
+        {
+            var entry = TryParseVsCode(file);
+            if (entry is not null)
+            {
+                results.Add(entry);
+            }
+        }
+
         foreach (var (prefix, product) in Prefixes)
         {
             foreach (var file in Directory.EnumerateFiles(dir, $"{prefix}*"))
@@ -60,7 +84,7 @@ public sealed class IdeSideloadScanner
         }
     }
 
-    internal static IdeSideloadEntry? TryParse(string filePath, string prefix, JetBrainsProduct product)
+    internal static IdeSideloadEntry? TryParse(string filePath, string prefix, IdeProduct product)
     {
         var name = System.IO.Path.GetFileName(filePath);
         if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
@@ -96,5 +120,44 @@ public sealed class IdeSideloadScanner
         return PathSafety.IsValidIdeVersion(versionPart)
             ? new IdeSideloadEntry(product, versionPart, $"{os}-{arch}", filePath)
             : null;
+    }
+
+    internal static IdeSideloadEntry? TryParseVsCode(string filePath)
+    {
+        var name = System.IO.Path.GetFileName(filePath);
+        if (!name.StartsWith(VsCodePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        string stripped;
+        if (name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+        {
+            stripped = name[..^".zip".Length];
+        }
+        else if (name.EndsWith(".tar.gz", StringComparison.OrdinalIgnoreCase))
+        {
+            stripped = name[..^".tar.gz".Length];
+        }
+        else
+        {
+            return null;
+        }
+
+        var rest = stripped[VsCodePrefix.Length..];
+        foreach (var (platform, rid) in VsCodePlatforms)
+        {
+            if (rest.StartsWith(platform + "-", StringComparison.OrdinalIgnoreCase))
+            {
+                var version = rest[(platform.Length + 1)..];
+                var archiveMatchesOs = rid.StartsWith("win", StringComparison.Ordinal) == name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+                return archiveMatchesOs && PathSafety.IsValidIdeVersion(version)
+                    ? new IdeSideloadEntry(IdeProduct.VsCode, version, rid, filePath)
+                    : null;
+            }
+        }
+
+        return null;
     }
 }

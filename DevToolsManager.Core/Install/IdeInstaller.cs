@@ -1,36 +1,39 @@
 using System.Security.Cryptography;
-using DevToolsManager.Core.Catalog.JetBrains;
+using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
+using DevToolsManager.Core.Process;
 using DevToolsManager.Core.State;
 using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Install;
 
 /// <summary>
-/// Adapts a JetBrains <see cref="IdeRelease"/> to the shared
+/// Adapts an <see cref="IdeRelease"/> (JetBrains IDE or VS Code) to the shared
 /// <see cref="ProductInstaller"/> pipeline, plus the post-install glue
-/// (active link + Start Menu / .desktop shortcut). SHA-256 sidecar is fetched
-/// at install time, not stored on the release record.
+/// (active link + Start Menu / .desktop shortcut). The SHA-256 is resolved
+/// at install time, not stored on catalog list entries.
 /// </summary>
 public sealed class IdeInstaller
 {
     private readonly IPlatformIntegration _platform;
     private readonly ProductInstaller _productInstaller;
-    private readonly JetBrainsCatalogClient _catalog;
+    private readonly IdeCatalog _catalog;
     private readonly StateManager _stateManager;
-    private readonly IdeSmokeTest _smokeTest = new();
+    private readonly IdeSmokeTest _smokeTest;
 
     public IdeInstaller(
         IPlatformIntegration platform,
         ProductInstaller productInstaller,
-        JetBrainsCatalogClient catalog,
-        StateManager stateManager)
+        IdeCatalog catalog,
+        StateManager stateManager,
+        IProcessRunner runner)
     {
         _platform = platform;
         _productInstaller = productInstaller;
         _catalog = catalog;
         _stateManager = stateManager;
+        _smokeTest = new IdeSmokeTest(runner);
     }
 
     public async Task<string> InstallAsync(
@@ -39,72 +42,145 @@ public sealed class IdeInstaller
         CancellationToken ct = default)
     {
         PathSafety.RequireValidIdeVersion(release.Version, nameof(release.Version));
-        EnsureNotRunning(release.Product);
 
-        var slug = JetBrainsProductInfo.Slug(release.Product);
+        var slug = IdeProductInfo.Slug(release.Product);
         var productRoot = PathSafety.CombineSafe(_platform.IdeInstallRoot, slug);
         Directory.CreateDirectory(productRoot);
         var targetInstallDir = PathSafety.CombineSafe(productRoot, release.Version);
 
-        // Fetch the SHA-256 sidecar before kicking off the (much larger) archive
-        // download — fail fast if the catalog is broken.
-        var isFromCatalog = release.SideloadPath is null;
-        var expectedHash = "";
-        if (isFromCatalog)
+        // Only a reinstall replaces files a running instance may hold open; a new version goes
+        // into a new directory and never touches what is running.
+        if (Directory.Exists(targetInstallDir))
         {
-            expectedHash = await _catalog.FetchSha256Async(release.ChecksumUrl, ct);
+            EnsureNotRunning(release.Product, productRoot);
         }
 
-        var displayName = JetBrainsProductInfo.DisplayName(release.Product);
+        // Resolve the SHA-256 before kicking off the (much larger) archive download — fail fast
+        // if the catalog is broken.
+        var (expectedHash, isVerified) = await ResolveExpectedHashAsync(release, ct);
+
+        var displayName = IdeProductInfo.DisplayName(release.Product);
         var request = new InstallRequest(
             DownloadUrl: release.DownloadUrl,
             FileName: release.FileName,
             ExpectedHash: expectedHash,
             HashAlgorithm: HashAlgorithmName.SHA256,
             ExpectedSize: release.Size,
-            IsHashVerified: isFromCatalog,
+            IsHashVerified: isVerified,
             SideloadPath: release.SideloadPath,
             TargetInstallDir: targetInstallDir,
             SmokeTest: (stagingDir, c) => _smokeTest.TestInstallAsync(
-                ResolveIdeRoot(stagingDir), release.Build, c),
-            ExtractLimits: isFromCatalog ? null : new ArchiveExtractionLimits(),
+                release, ResolveIdeRoot(stagingDir, release.Product), c),
+            ExtractLimits: isVerified ? null : new ArchiveExtractionLimits(),
             CompletionMessage: $"{displayName} {release.Version} installed.");
 
         var installedDir = await _productInstaller.InstallAsync(request, progress, ct);
-
-        // The .tar.gz path on Linux usually wraps everything in a single inner
-        // directory ("JetBrains Rider-2026.1.1/"); the .win.zip on Windows
-        // typically does not. Resolve the actual IDE root either way.
-        var ideRoot = ResolveIdeRoot(installedDir);
-
-        // Atomic version switch via the per-product active link, then the
-        // user-facing shortcut points at active/bin/...
-        await _platform.CreateOrUpdateIdeLinkAsync(slug, ideRoot, ct);
-
-        var activeRoot = Path.Combine(productRoot, "active");
-        await _platform.CreateOrUpdateShortcutAsync(BuildShortcutSpec(release.Product, activeRoot), ct);
-
-        _stateManager.Update(s => s.ActiveIdes[JetBrainsProductInfo.Code(release.Product)] = release.Version);
+        await ActivateInstalledDirAsync(release.Product, release.Version, installedDir, ct);
 
         return installedDir;
     }
 
     /// <summary>
-    /// Returns the directory that contains <c>build.txt</c> — the actual IDE
-    /// root, regardless of whether the archive extracted directly or via a
-    /// single inner directory.
+    /// Downloads always need the catalog checksum. A sideloaded archive that matches a catalog
+    /// release is verified against that release's checksum too; only when the catalog has no
+    /// checksum for it or cannot be reached (offline use) is it installed unverified.
     /// </summary>
-    public static string ResolveIdeRoot(string extractedDir)
+    private async Task<(string Hash, bool IsVerified)> ResolveExpectedHashAsync(IdeRelease release, CancellationToken ct)
     {
-        if (File.Exists(Path.Combine(extractedDir, "build.txt")))
+        if (release.SideloadPath is null)
+        {
+            return (await _catalog.FetchSha256Async(release, ct), true);
+        }
+
+        if (string.IsNullOrEmpty(release.Sha256) && string.IsNullOrEmpty(release.ChecksumUrl))
+        {
+            return ("", false);
+        }
+
+        try
+        {
+            return (await _catalog.FetchSha256Async(release, ct), true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException
+                                       || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return ("", false);
+        }
+    }
+
+    /// <summary>
+    /// Idempotently puts a PATH tool's active directory on the user's PATH (no-op for products
+    /// reached through shortcuts). Also used to repair a removed PATH entry on re-runs.
+    /// </summary>
+    public async Task EnsurePathEntryAsync(IdeProduct product, CancellationToken ct = default)
+    {
+        if (IdeProductInfo.PathEntryForCurrentOs(product) is { } pathEntry)
+        {
+            var slug = IdeProductInfo.Slug(product);
+            var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
+            await _platform.EnsureUserPathEntryAsync(
+                slug, Path.TrimEndingDirectorySeparator(Path.Combine(activeRoot, pathEntry)), ct);
+        }
+    }
+
+    /// <summary>
+    /// Makes an already-installed version the active one: repoints the per-product active
+    /// link, refreshes the shortcut and records the version in state.
+    /// </summary>
+    public Task ActivateAsync(IdeInfo installed, CancellationToken ct = default)
+    {
+        if (!PathSafety.IsInsideRoot(_platform.IdeInstallRoot, installed.InstallPath))
+        {
+            throw new InvalidOperationException(
+                $"Refusing to activate '{installed.InstallPath}': path is outside the managed IDE install root.");
+        }
+
+        return ActivateInstalledDirAsync(installed.Product, installed.Version, installed.InstallPath, ct);
+    }
+
+    private async Task ActivateInstalledDirAsync(IdeProduct product, string version, string installedDir, CancellationToken ct)
+    {
+        var slug = IdeProductInfo.Slug(product);
+
+        // The Linux .tar.gz archives usually wrap everything in a single inner
+        // directory ("JetBrains Rider-2026.1.1/", "VSCode-linux-x64/"); the Windows
+        // .zip archives typically do not. Resolve the actual IDE root either way.
+        var ideRoot = ResolveIdeRoot(installedDir, product);
+
+        // Atomic version switch via the per-product active link, then the
+        // user-facing shortcut points at active/...
+        await _platform.CreateOrUpdateIdeLinkAsync(slug, ideRoot, ct);
+
+        var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
+        if (IdeProductInfo.HasShortcut(product))
+        {
+            await _platform.CreateOrUpdateShortcutAsync(BuildShortcutSpec(product, activeRoot), ct);
+        }
+
+        // PATH tools (Node.js) are reached through a version-stable PATH entry below the
+        // active link, so switching versions never touches the environment again.
+        await EnsurePathEntryAsync(product, ct);
+
+        _stateManager.Update(s => s.ActiveIdes[IdeProductInfo.Code(product)] = version);
+    }
+
+    /// <summary>
+    /// Returns the directory that contains the product's root marker (<c>build.txt</c> for
+    /// JetBrains, <c>resources/app/package.json</c> for VS Code) — the actual IDE root,
+    /// regardless of whether the archive extracted directly or via a single inner directory.
+    /// </summary>
+    public static string ResolveIdeRoot(string extractedDir, IdeProduct product)
+    {
+        var marker = IdeProductInfo.RootMarker(product);
+        if (File.Exists(Path.Combine(extractedDir, marker)))
         {
             return extractedDir;
         }
 
-        // Pull at most two children — if there's exactly one and it has build.txt,
+        // Pull at most two children — if there's exactly one and it has the marker,
         // that's the inner dir we want.
         var subs = Directory.EnumerateDirectories(extractedDir).Take(2).ToList();
-        if (subs.Count == 1 && File.Exists(Path.Combine(subs[0], "build.txt")))
+        if (subs.Count == 1 && File.Exists(Path.Combine(subs[0], marker)))
         {
             return subs[0];
         }
@@ -114,46 +190,67 @@ public sealed class IdeInstaller
     }
 
     /// <summary>
-    /// Plan §8.8 — refuse to install if a previous instance is still running and
-    /// holding bin/*.exe open. On Linux mmap'd files can be unlinked but writing
-    /// over them may crash the running IDE, so we warn on both platforms.
+    /// Plan §8.8 — refuse to reinstall while one of *our* managed instances is running and
+    /// holding files open. Processes whose executable lives elsewhere (system install, Toolbox)
+    /// do not block, and neither do processes whose executable cannot be read: those belong to
+    /// other users or run elevated, and cannot have been started from this user's install.
     /// </summary>
-    private static void EnsureNotRunning(JetBrainsProduct product)
+    private static void EnsureNotRunning(IdeProduct product, string productRoot)
     {
-        var processNames = product switch
+        foreach (var name in IdeProductInfo.ProcessNames(product))
         {
-            JetBrainsProduct.Rider => new[] { "rider64", "rider" },
-            JetBrainsProduct.WebStorm => new[] { "webstorm64", "webstorm" },
-            _ => Array.Empty<string>(),
-        };
-        foreach (var name in processNames)
-        {
+            System.Diagnostics.Process[] processes;
             try
             {
-                if (System.Diagnostics.Process.GetProcessesByName(name).Length > 0)
-                {
-                    throw new InvalidOperationException(
-                        $"{JetBrainsProductInfo.DisplayName(product)} appears to be running. " +
-                        "Close it before installing or updating.");
-                }
+                processes = System.Diagnostics.Process.GetProcessesByName(name);
             }
-            catch (Exception ex) when (ex is not InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException)
             {
-                // best-effort detection; never block install due to a probe error.
+                continue; // best-effort detection; never block install due to a probe error.
+            }
+
+            foreach (var process in processes)
+            {
+                using (process)
+                {
+                    if (IsFromManagedInstall(process, productRoot))
+                    {
+                        throw new InvalidOperationException(
+                            $"{IdeProductInfo.DisplayName(product)} appears to be running. " +
+                            "Close it before installing or updating.");
+                    }
+                }
             }
         }
     }
 
-    private static IdeShortcutSpec BuildShortcutSpec(JetBrainsProduct product, string activeRoot)
+    private static bool IsFromManagedInstall(System.Diagnostics.Process process, string productRoot)
     {
-        var launcher = Path.Combine(activeRoot, JetBrainsProductInfo.LauncherForCurrentOs(product));
-        var icon = Path.Combine(activeRoot, JetBrainsProductInfo.IconForCurrentOs(product));
+        try
+        {
+            var path = process.MainModule?.FileName;
+
+            return path is not null &&
+                   (PathSafety.IsInsideRoot(productRoot, PathSafety.ResolveRealPath(path)) ||
+                    PathSafety.IsInsideRoot(PathSafety.ResolveRealPath(productRoot), PathSafety.ResolveRealPath(path)));
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
+                                       or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static IdeShortcutSpec BuildShortcutSpec(IdeProduct product, string activeRoot)
+    {
+        var launcher = Path.Combine(activeRoot, IdeProductInfo.LauncherForCurrentOs(product));
+        var icon = Path.Combine(activeRoot, IdeProductInfo.IconForCurrentOs(product));
         return new IdeShortcutSpec(
-            ProductSlug: JetBrainsProductInfo.Slug(product),
-            DisplayName: JetBrainsProductInfo.DisplayName(product),
+            ProductSlug: IdeProductInfo.Slug(product),
+            DisplayName: IdeProductInfo.DisplayName(product),
             ExecutablePath: launcher,
             IconPath: icon,
-            StartupWmClass: JetBrainsProductInfo.StartupWmClass(product),
-            Comment: JetBrainsProductInfo.Comment(product));
+            StartupWmClass: IdeProductInfo.StartupWmClass(product),
+            Comment: IdeProductInfo.Comment(product));
     }
 }

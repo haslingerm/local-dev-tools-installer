@@ -85,7 +85,7 @@ public sealed class CatalogAndSideloadTests
     public void IdeSideload_DerivesPlatformFromFileName(string fileName, string version, string rid)
     {
         var prefix = fileName.StartsWith("Rider-") ? "Rider-" : "WebStorm-";
-        var product = prefix == "Rider-" ? JetBrainsProduct.Rider : JetBrainsProduct.WebStorm;
+        var product = prefix == "Rider-" ? IdeProduct.Rider : IdeProduct.WebStorm;
 
         var entry = IdeSideloadScanner.TryParse(fileName, prefix, product);
 

@@ -15,6 +15,13 @@ public interface IPlatformIntegration
     public string IdeSideloadDir { get; }
 
     public ValueTask WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default);
+
+    /// <summary>
+    /// Idempotently prepends <paramref name="directory"/> to the user's PATH (shell rc files on
+    /// Linux, the user Environment registry key on Windows) and to this process's PATH.
+    /// <paramref name="key"/> identifies the entry so it can be updated in place.
+    /// </summary>
+    public ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default);
     public ValueTask CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default);
     public ValueTask<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default);
     public bool IsBootstrapped();

@@ -1,0 +1,64 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DevToolsManager.App.ViewModels"
+             x:Class="DevToolsManager.App.Views.PiConfigView"
+             x:DataType="vm:PiConfigViewModel">
+
+    <StackPanel Spacing="12">
+        <TextBlock Text="Model configuration" FontSize="16" FontWeight="SemiBold"/>
+
+        <!-- Current -->
+        <StackPanel Spacing="2">
+            <TextBlock Text="Currently used:" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding CurrentSummary}" TextWrapping="Wrap"/>
+            <TextBlock TextWrapping="Wrap">
+                <Run Text="API key: "/>
+                <Run Text="{Binding ApiKeyStatus}" FontWeight="SemiBold"/>
+            </TextBlock>
+            <TextBlock FontSize="11" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}">
+                <Run Text="Stored in "/>
+                <Run Text="{Binding AgentDir}"/>
+                <Run Text=" (models.json, settings.json)."/>
+            </TextBlock>
+        </StackPanel>
+
+        <!-- API key: prominent, separate from the rest -->
+        <Border Padding="12" CornerRadius="6"
+                Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
+                BorderBrush="{DynamicResource SystemAccentColor}"
+                BorderThickness="1">
+            <StackPanel Spacing="6">
+                <TextBlock Text="⚠ The API key is missing. pi cannot use the model until you enter it."
+                           TextWrapping="Wrap" FontWeight="SemiBold"
+                           IsVisible="{Binding ShowMissingKeyWarning}"/>
+                <TextBlock Text="API key" FontWeight="SemiBold"/>
+                <Grid ColumnDefinitions="*,Auto">
+                    <TextBox Text="{Binding ApiKey}" PasswordChar="•" RevealPassword="False"
+                             PlaceholderText="Paste your API key"/>
+                    <Button Grid.Column="1" Margin="8,0,0,0" Content="Save key"
+                            Command="{Binding SaveApiKeyCommand}"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Endpoint + model -->
+        <StackPanel Spacing="6">
+            <TextBlock Text="Endpoint (OpenAI-compatible chat completions)" FontWeight="SemiBold"/>
+            <Grid ColumnDefinitions="110,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
+                <TextBlock Text="Base URL" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="1" Text="{Binding BaseUrl}" PlaceholderText="e.g. https://llm.example.com/v1"/>
+                <TextBlock Grid.Row="1" Text="Model name" VerticalAlignment="Center"/>
+                <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ModelId}" PlaceholderText="e.g. my-model"/>
+                <TextBlock Grid.Row="2" Text="Provider id" VerticalAlignment="Center"/>
+                <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding ProviderId}" PlaceholderText="custom"/>
+            </Grid>
+            <Button Content="Save and use as default model" Command="{Binding SaveModelCommand}"
+                    HorizontalAlignment="Left"/>
+        </StackPanel>
+
+        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap"
+                   Foreground="{DynamicResource SystemAccentColor}"
+                   IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+    </StackPanel>
+</UserControl>

@@ -95,13 +95,13 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
 
             var groups = new List<CleanupGroupViewModel> { sdkGroup };
 
-            foreach (var product in JetBrainsProductInfo.All)
+            foreach (var product in IdeProductInfo.All)
             {
                 var ides = _ideDiscovery.Scan(
                     product,
-                    state.ActiveIdes.TryGetValue(JetBrainsProductInfo.Code(product), out var v) ? v : null);
+                    state.ActiveIdes.TryGetValue(IdeProductInfo.Code(product), out var v) ? v : null);
 
-                var group = new CleanupGroupViewModel(JetBrainsProductInfo.DisplayName(product));
+                var group = new CleanupGroupViewModel(IdeProductInfo.DisplayName(product));
                 foreach (var ide in ides)
                 {
                     group.Items.Add(new CleanupItemViewModel(ide));

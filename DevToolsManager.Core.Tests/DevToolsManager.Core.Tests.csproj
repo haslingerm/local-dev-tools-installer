@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\DevToolsManager.Core\DevToolsManager.Core.csproj" />
+    <ProjectReference Include="..\DevToolsManager.Cli\DevToolsManager.Cli.csproj" />
   </ItemGroup>
 
 </Project>

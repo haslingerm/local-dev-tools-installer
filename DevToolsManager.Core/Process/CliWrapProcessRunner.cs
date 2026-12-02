@@ -29,6 +29,30 @@ public sealed class CliWrapProcessRunner : IProcessRunner
         }
     }
 
+    public async ValueTask<ProcessResult> RunRawAsync(
+        string executable,
+        string arguments,
+        int timeoutSeconds = 30,
+        CancellationToken ct = default)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+
+        try
+        {
+            var result = await Cli.Wrap(executable)
+                .WithArguments(arguments) // string overload: passed through without escaping
+                .WithValidation(CommandResultValidation.None)
+                .ExecuteBufferedAsync(cts.Token);
+
+            return new ProcessResult(result.ExitCode, result.StandardOutput.Trim(), result.StandardError.Trim());
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ProcessResult(-1, "", $"Process timed out after {timeoutSeconds}s");
+        }
+    }
+
     public ValueTask LaunchAsync(
         string executable,
         IEnumerable<string> args,

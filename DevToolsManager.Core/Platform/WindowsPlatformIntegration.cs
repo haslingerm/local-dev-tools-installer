@@ -44,6 +44,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
             ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
 
         var currentPath = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        var changed = false;
 
         if (!PathSafety.PathListContains(currentPath, activeLinkPath, ';'))
         {
@@ -51,10 +52,21 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 ? activeLinkPath
                 : $"{activeLinkPath};{currentPath}";
             key.SetValue("Path", newPath, RegistryValueKind.ExpandString);
+            changed = true;
         }
 
-        key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
-        BroadcastSettingChange();
+        var currentRoot = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (!string.Equals(currentRoot, activeLinkPath, StringComparison.OrdinalIgnoreCase))
+        {
+            key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
+            changed = true;
+        }
+
+        // The broadcast can block for seconds on hung top-level windows; only send it when needed.
+        if (changed)
+        {
+            BroadcastSettingChange();
+        }
 
         // Subprocesses (the post-switch smoke test cmd) inherit our PATH, not the registry's.
         // Without this, `cmd /c dotnet --version` can't find dotnet immediately after bootstrap.
@@ -66,6 +78,32 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 string.IsNullOrEmpty(procPath) ? activeLinkPath : $"{activeLinkPath};{procPath}");
         }
         Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
+
+        return ValueTask.CompletedTask;
+    }
+
+    public ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    {
+        using var envKey = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
+            ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
+
+        var currentPath = (string?)envKey.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        if (!PathSafety.PathListContains(currentPath, directory, ';'))
+        {
+            envKey.SetValue(
+                "Path",
+                string.IsNullOrEmpty(currentPath) ? directory : $"{directory};{currentPath}",
+                RegistryValueKind.ExpandString);
+            BroadcastSettingChange();
+        }
+
+        var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (!PathSafety.PathListContains(procPath, directory, ';'))
+        {
+            Environment.SetEnvironmentVariable(
+                "PATH",
+                string.IsNullOrEmpty(procPath) ? directory : $"{directory};{procPath}");
+        }
 
         return ValueTask.CompletedTask;
     }

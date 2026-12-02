@@ -21,7 +21,7 @@ public sealed class UninstallAndBootstrapTests
         var uninstaller = new IdeUninstaller(platform, new IdeDiscovery(platform), state);
 
         var outcome = await uninstaller.UninstallAsync(
-            new IdeInfo(JetBrainsProduct.Rider, "2026.2", Path.GetDirectoryName(activeRoot)!, true),
+            new IdeInfo(IdeProduct.Rider, "2026.2", Path.GetDirectoryName(activeRoot)!, true),
             TestContext.Current.CancellationToken);
 
         var newActive = outcome switch
@@ -47,7 +47,7 @@ public sealed class UninstallAndBootstrapTests
         var uninstaller = new IdeUninstaller(platform, new IdeDiscovery(platform), state);
 
         var outcome = await uninstaller.UninstallAsync(
-            new IdeInfo(JetBrainsProduct.Rider, "2026.2", Path.GetDirectoryName(root)!, true),
+            new IdeInfo(IdeProduct.Rider, "2026.2", Path.GetDirectoryName(root)!, true),
             TestContext.Current.CancellationToken);
 
         var cleared = outcome switch
@@ -79,6 +79,23 @@ public sealed class UninstallAndBootstrapTests
         await platform.Received(1).CreateOrUpdateLinkAsync(sdkDir, Arg.Any<CancellationToken>());
         Assert.Equal("11.0.100", state.Load().ActiveVersion);
         Assert.True(state.Load().Bootstrapped);
+    }
+
+    [Fact]
+    public async Task Bootstrap_WhenAlreadyDone_RefreshesEnvironmentBlockOnly()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        platform.IsBootstrapped().Returns(true);
+        var state = new StateManager(platform);
+        state.Update(s => s.Bootstrapped = true);
+        var activeLinkPath = platform.ActiveLinkPath;
+
+        await new BootstrapManager(platform, state, new StubManager(platform))
+            .EnsureAsync(TestContext.Current.CancellationToken);
+
+        await platform.Received(1).WriteEnvironmentAsync(activeLinkPath, Arg.Any<CancellationToken>());
+        await platform.DidNotReceive().CreateOrUpdateLinkAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

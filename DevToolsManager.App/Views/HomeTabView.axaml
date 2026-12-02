@@ -11,7 +11,7 @@
                 <TextBlock Text="Welcome to Dev Tools Manager" FontSize="24" FontWeight="SemiBold"/>
                 <TextBlock TextWrapping="Wrap" FontSize="14"
                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                           Text="A one-click installer for the latest .NET SDK and JetBrains IDEs — no admin rights, no Toolbox, no terminal."/>
+                           Text="A one-click installer for .NET, Node.js, JetBrains IDEs, VS Code and the pi coding agent — no admin rights, no Toolbox, no terminal."/>
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -22,6 +22,9 @@
                     <TextBlock Text="• .NET SDK — Microsoft's runtime and compiler for C# / F# / VB.NET"/>
                     <TextBlock Text="• JetBrains Rider — the cross-platform .NET IDE"/>
                     <TextBlock Text="• JetBrains WebStorm — the JavaScript / TypeScript IDE"/>
+                    <TextBlock Text="• Node.js — JavaScript runtime with npm"/>
+                    <TextBlock Text="• Visual Studio Code — editor, plus its extensions (also for a VS Code that is already installed)"/>
+                    <TextBlock Text="• pi — the coding agent from pi.dev, including its model configuration"/>
                 </StackPanel>
                 <TextBlock TextWrapping="Wrap" Margin="0,4,0,0"
                            Text="Everything is installed into your user profile, so you don't need administrator rights."/>
@@ -32,7 +35,7 @@
                 <StackPanel Spacing="6">
                     <TextBlock TextWrapping="Wrap">
                         <Run FontWeight="SemiBold" Text="1. Pick a tab. "/>
-                        <Run Text="Each product has its own tab — .NET SDK, Rider, WebStorm."/>
+                        <Run Text="Each product has its own tab. The Overview tab shows what is installed."/>
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap">
                         <Run FontWeight="SemiBold" Text="2. Click the big button. "/>
@@ -57,6 +60,12 @@
                     <TextBlock TextWrapping="Wrap"
                                Text="Rider will see the freshly installed .NET SDK automatically."/>
                 </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Scripted setup" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="The same executable runs without UI when given command-line options, e.g. 'DevToolsManager setup --dotnet 11 --rider --vscode --vscode-extension ms-dotnettools.csdevkit'. Run 'DevToolsManager --help' for all options. Results of scripted runs appear in the Overview tab."/>
             </StackPanel>
 
             <StackPanel Spacing="8">
