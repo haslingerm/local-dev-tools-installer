@@ -12,13 +12,15 @@ public sealed class SystemToolDetectorTests
     public async Task JetBrains_FindsToolboxAndOptInstallsByProductCode()
     {
         using var temp = new TempDir();
+        // Toolbox 2.x layout and the older "<Product>/ch-0/<build>" layout (separate roots: the
+        // directory names differ only in case, which is the same directory on Windows).
         WriteProductInfo(temp.Combine("toolbox", "apps", "rider"), "RD", "2026.1.1");
-        WriteProductInfo(temp.Combine("toolbox", "apps", "Rider", "ch-0", "261.1234"), "RD", "2026.1");
+        WriteProductInfo(temp.Combine("old-toolbox", "apps", "Rider", "ch-0", "261.1234"), "RD", "2026.1");
         WriteProductInfo(temp.Combine("toolbox", "apps", "webstorm"), "WS", "2025.3");
         WriteProductInfo(temp.Combine("opt", "rider-too-deep", "a", "b", "c"), "RD", "2020.1");
         var detector = CreateDetector(temp, new SystemSearchPaths
         {
-            JetBrainsRoots = [temp.Combine("toolbox", "apps"), temp.Combine("opt")],
+            JetBrainsRoots = [temp.Combine("toolbox", "apps"), temp.Combine("old-toolbox", "apps"), temp.Combine("opt")],
         });
         var ct = TestContext.Current.CancellationToken;
 

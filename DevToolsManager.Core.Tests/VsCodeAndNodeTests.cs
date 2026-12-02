@@ -115,7 +115,7 @@ public sealed class VsCodeAndNodeTests
     {
         using var temp = new TempDir();
         var root = Directory.CreateDirectory(temp.Combine("VSCode-linux-x64", "resources", "app")).Parent!.Parent!.FullName;
-        File.WriteAllText(Path.Combine(root, "code"), "");
+        File.WriteAllText(Path.Combine(root, IdeProductInfo.LauncherForCurrentOs(IdeProduct.VsCode)), "");
         File.WriteAllText(Path.Combine(root, "resources", "app", "package.json"), """{ "version": "1.148.0" }""");
         var smokeTest = new IdeSmokeTest(Substitute.For<IProcessRunner>());
         var release = new IdeRelease(IdeProduct.VsCode, "1.148.0", "", "", "", 0, "x.tar.gz");

@@ -233,7 +233,8 @@ public sealed class ReviewRegressionTests
     private static string CreateVsCodeArchive(TempDir temp, string version)
     {
         var root = Directory.CreateDirectory(temp.Combine("src", "VSCode-linux-x64", "resources", "app")).Parent!.Parent!.FullName;
-        File.WriteAllText(Path.Combine(root, "code"), "");
+        // The launcher the smoke test looks for on this OS ("code" on Linux, "Code.exe" on Windows).
+        File.WriteAllText(Path.Combine(root, IdeProductInfo.LauncherForCurrentOs(IdeProduct.VsCode)), "");
         File.WriteAllText(Path.Combine(root, "resources", "app", "package.json"), $$"""{ "version": "{{version}}" }""");
         var archive = temp.Combine("VSCode-linux-x64-1.148.0.tar.gz");
         using (var fs = File.Create(archive))
