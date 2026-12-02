@@ -3,40 +3,75 @@
         xmlns:vm="using:DevToolsManager.App.ViewModels"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="620"
+        mc:Ignorable="d" d:DesignWidth="1040" d:DesignHeight="700"
         x:Class="DevToolsManager.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="Dev Tools Manager"
         Icon="/Assets/app-icon.png"
-        Width="980" Height="700"
-        MinWidth="700" MinHeight="450">
+        Width="1040" Height="720"
+        MinWidth="760" MinHeight="480">
 
-    <DockPanel>
+    <Grid ColumnDefinitions="220,*">
 
-        <!-- Always-visible footer: system installs are out of scope -->
-        <Border DockPanel.Dock="Bottom"
-                Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+        <!-- Navigation sidebar -->
+        <Border Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
-                BorderThickness="0,1,0,0"
-                Padding="16,6">
-            <TextBlock FontSize="11"
-                       TextWrapping="Wrap"
-                       Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                       Text="Note: this tool only manages installs it created itself. Existing system-wide installations (.NET, Node.js, IDEs, JetBrains Toolbox) are left untouched; only VS Code extensions can also be managed for a system VS Code."/>
+                BorderThickness="0,0,1,0">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="10" Margin="16,18,16,14">
+                    <Image Source="/Assets/app-icon.png" Width="28" Height="28"/>
+                    <TextBlock Text="Dev Tools Manager" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </StackPanel>
+
+                <TextBlock DockPanel.Dock="Bottom" Text="{Binding AppVersion}" FontSize="11" Margin="16,8,16,12"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+
+                <ListBox ItemsSource="{Binding NavItems}"
+                         SelectedItem="{Binding SelectedNavItem}"
+                         Background="Transparent"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                    <ListBox.Styles>
+                        <Style Selector="ListBoxItem" x:DataType="vm:NavItem">
+                            <Setter Property="IsEnabled" Value="{Binding !IsHeader}"/>
+                            <Setter Property="Padding" Value="16,6"/>
+                            <Setter Property="Margin" Value="6,1"/>
+                            <Setter Property="CornerRadius" Value="4"/>
+                        </Style>
+                    </ListBox.Styles>
+                    <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:NavItem">
+                            <Panel>
+                                <TextBlock IsVisible="{Binding IsHeader}" Text="{Binding Title}"
+                                           FontSize="11" FontWeight="SemiBold" Margin="0,10,0,0"
+                                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                                <StackPanel IsVisible="{Binding !IsHeader}">
+                                    <TextBlock Text="{Binding Title}" FontSize="14"/>
+                                    <TextBlock Text="{Binding Page.NavSubtitle, FallbackValue=''}" FontSize="11"
+                                               TextTrimming="CharacterEllipsis"
+                                               IsVisible="{Binding Page.NavSubtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}"
+                                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                                </StackPanel>
+                            </Panel>
+                        </DataTemplate>
+                    </ListBox.ItemTemplate>
+                </ListBox>
+            </DockPanel>
         </Border>
 
-        <TabControl SelectedIndex="{Binding SelectedTabIndex}" Padding="0">
-            <TabItem Header="Home" Content="{Binding HomeTab}"/>
-            <TabItem Header="Overview" Content="{Binding OverviewTab}"/>
-            <TabItem Header=".NET SDK" Content="{Binding ProductTabs[0]}"/>
-            <TabItem Header="Node.js" Content="{Binding ProductTabs[1]}"/>
-            <TabItem Header="pi" Content="{Binding ProductTabs[2]}"/>
-            <TabItem Header="Rider" Content="{Binding ProductTabs[3]}"/>
-            <TabItem Header="WebStorm" Content="{Binding ProductTabs[4]}"/>
-            <TabItem Header="VS Code" Content="{Binding ProductTabs[5]}"/>
-            <TabItem Header="Cleanup" Content="{Binding CleanupTab}"/>
-        </TabControl>
+        <!-- Page -->
+        <DockPanel Grid.Column="1">
+            <Border DockPanel.Dock="Bottom"
+                    BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                    BorderThickness="0,1,0,0"
+                    Padding="16,6">
+                <TextBlock FontSize="11"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                           Text="Note: this tool only changes installs it created itself. Existing system-wide installations (.NET, Node.js, IDEs, JetBrains Toolbox) are shown but left untouched; only VS Code extensions can also be managed for a system VS Code."/>
+            </Border>
+            <ContentControl Content="{Binding CurrentPage}"/>
+        </DockPanel>
 
-    </DockPanel>
+    </Grid>
 
 </Window>

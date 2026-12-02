@@ -1,0 +1,96 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:DevToolsManager.App.ViewModels"
+             x:Class="DevToolsManager.App.Views.ClassSetupView"
+             x:DataType="vm:ClassSetupViewModel">
+
+    <ScrollViewer>
+        <StackPanel Margin="24,20,24,20" Spacing="14">
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="Class setup" FontSize="22" FontWeight="SemiBold"/>
+                <TextBlock TextWrapping="Wrap"
+                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                           Text="Paste the setup block you were given (e.g. by your teacher) and install everything in it at once. Tools that are already installed and up to date are skipped."/>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="Setup block" FontWeight="SemiBold" VerticalAlignment="Bottom"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <Button Content="Open file…" Click="OnOpenFileClick" IsEnabled="{Binding !IsRunning}"/>
+                    <Button Content="Insert example" Command="{Binding InsertExampleCommand}" IsEnabled="{Binding !IsRunning}"/>
+                </StackPanel>
+            </Grid>
+
+            <TextBox Text="{Binding ConfigText}"
+                     AcceptsReturn="True"
+                     TextWrapping="NoWrap"
+                     FontFamily="monospace"
+                     MinHeight="180" MaxHeight="360"
+                     IsReadOnly="{Binding IsRunning}"
+                     PlaceholderText="dotnet 11&#x0a;rider&#x0a;vscode&#x0a;vscode-extension ms-dotnettools.csdevkit"/>
+
+            <Expander Header="Format reference" HorizontalAlignment="Stretch">
+                <StackPanel Spacing="6">
+                    <TextBlock TextWrapping="Wrap"
+                               Text="One setting per line: a name, optionally followed by a version or value. Lines starting with # are comments. Without a version, the latest release is installed."/>
+                    <TextBlock FontFamily="monospace" FontSize="12" TextWrapping="Wrap" xml:space="preserve">dotnet [latest|11|11.0|11.0.100]   .NET SDK
+node [lts|24|24.11.0]              Node.js incl. npm
+rider [latest|2026|2026.1.1]       JetBrains Rider
+webstorm [latest|&lt;version&gt;]       JetBrains WebStorm
+vscode [latest|&lt;version&gt;]         Visual Studio Code
+vscode-extension &lt;publisher.name[@version]&gt;   repeat for more extensions
+pi [latest|&lt;version&gt;]             pi coding agent (needs node)
+pi-base-url &lt;url&gt;                 OpenAI-compatible API for pi
+pi-model &lt;name&gt;                   model name (default model of pi)
+pi-provider &lt;id&gt;                  provider id (default: custom)
+pi-api-key &lt;key&gt;                  optional; better: enter it on the pi page
+ignore-system                      install even if that exact version is already
+                                   installed system-wide (skipped by default)</TextBlock>
+                    <TextBlock TextWrapping="Wrap"
+                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                               Text="The same block works on the command line: DevToolsManager setup --config class.txt. A pasted command line (DevToolsManager setup --dotnet 11 …) is accepted too."/>
+                </StackPanel>
+            </Expander>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Content="Install all" Command="{Binding InstallCommand}"
+                        Padding="20,8" FontSize="14" FontWeight="SemiBold"/>
+                <Button Content="Preview" Command="{Binding PreviewCommand}" Padding="16,8"
+                        ToolTip.Tip="Show what would be installed without changing anything"/>
+                <Button Content="Cancel" Command="{Binding CancelCommand}" Padding="16,8"
+                        IsVisible="{Binding IsRunning}"/>
+            </StackPanel>
+
+            <ProgressBar IsIndeterminate="True" Height="3" IsVisible="{Binding IsRunning}"/>
+
+            <Border IsVisible="{Binding ErrorMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                    BorderBrush="{DynamicResource SystemErrorTextColor}" BorderThickness="3,0,0,0"
+                    CornerRadius="6" Padding="12">
+                <TextBlock Text="{Binding ErrorMessage}" TextWrapping="Wrap"/>
+            </Border>
+
+            <TextBlock Text="{Binding Summary}" FontWeight="SemiBold" TextWrapping="Wrap"
+                       IsVisible="{Binding Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+            <ItemsControl ItemsSource="{Binding Steps}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:StepRow">
+                        <Grid ColumnDefinitions="24,220,*" Margin="0,1">
+                            <TextBlock Text="{Binding Icon}"/>
+                            <TextBlock Grid.Column="1" Text="{Binding Step}" TextWrapping="Wrap"/>
+                            <TextBlock Grid.Column="2" Text="{Binding Detail}" TextWrapping="Wrap"/>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <Expander Header="Log" HorizontalAlignment="Stretch"
+                      IsVisible="{Binding Log, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <SelectableTextBlock Text="{Binding Log}" FontFamily="monospace" FontSize="12" TextWrapping="Wrap"/>
+            </Expander>
+
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

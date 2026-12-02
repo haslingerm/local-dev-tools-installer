@@ -1,25 +1,41 @@
-using System.Collections.ObjectModel;
+using System.Collections.Generic;
+using System.Linq;
 using CommunityToolkit.Mvvm.ComponentModel;
+using DevToolsManager.Cli;
 
 namespace DevToolsManager.App.ViewModels;
 
+/// <summary>An entry in the navigation sidebar: a page, or a non-selectable section header.</summary>
+public sealed record NavItem(string Title, ViewModelBase? Page)
+{
+    public bool IsHeader => Page is null;
+
+    public static NavItem Header(string title) => new(title, null);
+}
+
+/// <summary>Sidebar navigation (left) with the selected page as content (right).</summary>
 public partial class MainWindowViewModel : ViewModelBase
 {
     public HomeTabViewModel HomeTab { get; }
     public OverviewTabViewModel OverviewTab { get; }
-    public ObservableCollection<ProductTabViewModel> ProductTabs { get; }
+    public ClassSetupViewModel ClassSetup { get; }
+    public IReadOnlyList<ProductTabViewModel> ProductTabs { get; }
     public CleanupTabViewModel CleanupTab { get; }
 
-    // Tab order: 0 Home, 1 Overview, 2..N+1 ProductTabs, N+2 Cleanup.
-    private const int OverviewTabIndex = 1;
-    private const int FirstProductTabIndex = 2;
+    public IReadOnlyList<NavItem> NavItems { get; }
+
+    public string AppVersion => $"Version {ServiceRegistration.AppVersion}";
 
     [ObservableProperty]
-    private int _selectedTabIndex;
+    [NotifyPropertyChangedFor(nameof(CurrentPage))]
+    private NavItem _selectedNavItem;
+
+    public ViewModelBase? CurrentPage => SelectedNavItem.Page;
 
     public MainWindowViewModel(
         HomeTabViewModel home,
         OverviewTabViewModel overview,
+        ClassSetupViewModel classSetup,
         DotnetTabViewModel dotnet,
         NodeTabViewModel node,
         PiTabViewModel pi,
@@ -30,35 +46,72 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         HomeTab = home;
         OverviewTab = overview;
-        // Keep in sync with the TabItems in MainWindow.axaml.
+        ClassSetup = classSetup;
         ProductTabs = [dotnet, node, pi, rider, webStorm, vsCode];
         CleanupTab = cleanup;
 
-        // Kick off each tab's initial load — they all start in Loading state.
+        NavItems =
+        [
+            new NavItem("Overview", overview),
+            new NavItem("Instructions", home),
+            new NavItem("Class setup", classSetup),
+            NavItem.Header("TOOLS"),
+            new NavItem(".NET SDK", dotnet),
+            new NavItem("Node.js", node),
+            new NavItem("pi", pi),
+            new NavItem("Rider", rider),
+            new NavItem("WebStorm", webStorm),
+            new NavItem("VS Code", vsCode),
+            NavItem.Header("MAINTENANCE"),
+            new NavItem("Cleanup", cleanup),
+        ];
+        _selectedNavItem = NavItems[0];
+        overview.ShowInstructions = () => SelectedNavItem = NavItems.First(i => i.Page == home);
+        _ = overview.RefreshCommand.ExecuteAsync(null);
+
+        // Every product page starts loading right away, so the sidebar shows versions at once.
         foreach (var tab in ProductTabs)
         {
             _ = tab.RefreshCommand.ExecuteAsync(null);
         }
         _ = CleanupTab.RefreshCommand.ExecuteAsync(null);
+
+        classSetup.Installed += (_, _) =>
+        {
+            foreach (var tab in ProductTabs)
+            {
+                _ = tab.RefreshCommand.ExecuteAsync(null);
+            }
+        };
     }
 
-    partial void OnSelectedTabIndexChanged(int value)
+    partial void OnSelectedNavItemChanged(NavItem? oldValue, NavItem newValue)
     {
-        // Re-fetch on tab entry. Plan §5.5: no auto-update notifications;
-        // freshness is bounded by tab entry.
-        var productIdx = value - FirstProductTabIndex;
-        if (value == OverviewTabIndex)
+        // Section headers are not pages; a null selection (e.g. while the list rebuilds) keeps the page.
+        if (newValue is null || newValue.IsHeader)
         {
-            _ = OverviewTab.RefreshCommand.ExecuteAsync(null);
+            SelectedNavItem = oldValue is { IsHeader: false } ? oldValue : NavItems.First(i => !i.IsHeader);
+            return;
         }
-        else if (productIdx >= 0 && productIdx < ProductTabs.Count)
+
+        // Re-fetch on entry: freshness is bounded by navigation (no background polling).
+        switch (newValue.Page)
         {
-            _ = ProductTabs[productIdx].RefreshCommand.ExecuteAsync(null);
+            case OverviewTabViewModel overview:
+            {
+                _ = overview.RefreshCommand.ExecuteAsync(null);
+                break;
+            }
+            case ProductTabViewModel product:
+            {
+                _ = product.RefreshCommand.ExecuteAsync(null);
+                break;
+            }
+            case CleanupTabViewModel cleanup:
+            {
+                _ = cleanup.RefreshCommand.ExecuteAsync(null);
+                break;
+            }
         }
-        else if (value == FirstProductTabIndex + ProductTabs.Count)
-        {
-            _ = CleanupTab.RefreshCommand.ExecuteAsync(null);
-        }
-        // value == 0 (Home) is a static page — nothing to refresh.
     }
 }

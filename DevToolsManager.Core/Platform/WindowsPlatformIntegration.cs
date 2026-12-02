@@ -38,7 +38,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
     }
 
-    public ValueTask WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
+    public Task WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
     {
         using var key = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
             ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
@@ -79,10 +79,10 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
         Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
 
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    public Task EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
     {
         using var envKey = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
             ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
@@ -105,10 +105,10 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 string.IsNullOrEmpty(procPath) ? directory : $"{directory};{procPath}");
         }
 
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public async ValueTask CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
+    public async Task CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
     {
         var fullTarget = Path.GetFullPath(targetPath);
         if (!Directory.Exists(fullTarget))
@@ -144,7 +144,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
     }
 
-    public async ValueTask CreateOrUpdateIdeLinkAsync(
+    public async Task CreateOrUpdateIdeLinkAsync(
         string productSlug,
         string targetPath,
         CancellationToken ct = default)
@@ -184,7 +184,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         }
     }
 
-    public ValueTask CreateOrUpdateShortcutAsync(
+    public Task CreateOrUpdateShortcutAsync(
         IdeShortcutSpec spec,
         CancellationToken ct = default)
     {
@@ -213,10 +213,10 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
             }
         }
 
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public ValueTask RemoveShortcutAsync(
+    public Task RemoveShortcutAsync(
         string productSlug,
         string displayName,
         CancellationToken ct = default)
@@ -231,10 +231,10 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         {
             // best-effort
         }
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public ValueTask LaunchIdeAsync(
+    public Task LaunchIdeAsync(
         string productSlug,
         string executablePath,
         CancellationToken ct = default)
@@ -244,7 +244,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         return _runner.LaunchAsync(executablePath, [], ct);
     }
 
-    public async ValueTask<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default)
+    public async Task<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default)
     {
         var result = await _runner.RunAsync("cmd", ["/c", command], timeoutSeconds, ct);
         return result.Stdout;

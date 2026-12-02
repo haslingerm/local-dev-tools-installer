@@ -22,6 +22,7 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
     private readonly BootstrapManager _bootstrap;
     private readonly StateManager _stateManager;
     private readonly CatalogPageViewModel _allVersions;
+    private readonly SystemToolDetector _systemTools;
 
     private SdkRelease? _latestRelease;
 
@@ -32,8 +33,10 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
         SdkDiscovery discovery,
         BootstrapManager bootstrap,
         StateManager stateManager,
-        CatalogPageViewModel allVersions)
+        CatalogPageViewModel allVersions,
+        SystemToolDetector systemTools)
     {
+        _systemTools = systemTools;
         _catalog = catalog;
         _installer = installer;
         _switcher = switcher;
@@ -47,6 +50,9 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
     public override string Tagline => "Microsoft's .NET runtime and SDK.";
     public override bool SupportsOpen => false;
     public override ViewModelBase? AllVersionsBrowser => _allVersions;
+
+    protected override Task<IReadOnlyList<SystemInstall>> DetectSystemInstallsAsync(CancellationToken ct) =>
+        _systemTools.DetectAsync(SystemTool.DotnetSdk, ct);
 
     protected override async Task OnAllVersionsExpandedAsync()
     {

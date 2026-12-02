@@ -13,11 +13,15 @@ namespace DevToolsManager.Core.Setup;
 /// <summary>
 /// Executes a <see cref="SetupRequest" /> without UI: every step is idempotent (already
 /// installed and active → skipped; installed but inactive → activated), failures are reported
-/// per step and do not stop independent steps. Order: .NET, Node.js, pi, pi model, IDEs,
+/// per step and do not stop independent steps. A step whose exact version is already installed
+/// system-wide (not by this tool) is skipped unless <see cref="SetupRequest.IgnoreSystemInstalls" />
+/// is set. Order: .NET, Node.js, pi, pi model, IDEs,
 /// VS Code, VS Code extensions.
 /// </summary>
 public sealed class SetupRunner
 {
+    private const string SystemWide = "already installed system-wide";
+
     private static readonly IdeProduct[] ProductOrder =
         [IdeProduct.NodeJs, IdeProduct.Rider, IdeProduct.WebStorm, IdeProduct.VsCode];
 
@@ -32,6 +36,7 @@ public sealed class SetupRunner
     private readonly StateManager _state;
     private readonly VsCodeExtensionManager _extensions;
     private readonly PiAgentManager _pi;
+    private readonly SystemToolDetector _systemTools;
 
     public SetupRunner(
         ReleasesCatalogClient dotnetCatalog,
@@ -44,8 +49,10 @@ public sealed class SetupRunner
         IdeDiscovery ideDiscovery,
         StateManager state,
         VsCodeExtensionManager extensions,
-        PiAgentManager pi)
+        PiAgentManager pi,
+        SystemToolDetector systemTools)
     {
+        _systemTools = systemTools;
         _dotnetCatalog = dotnetCatalog;
         _sdkInstaller = sdkInstaller;
         _sdkDiscovery = sdkDiscovery;
@@ -79,15 +86,19 @@ public sealed class SetupRunner
         if (request.Dotnet.HasValue)
         {
             results.Add(await RunStepAsync(".NET SDK", output,
-                () => DotnetAsync(request.Dotnet.Value, request.DryRun, output, ct), ct));
+                () => DotnetAsync(request.Dotnet.Value, request.DryRun, request.IgnoreSystemInstalls, output, ct), ct));
         }
 
+        var vsCodeFromSystem = false;
         foreach (var product in ProductOrder)
         {
             if (request.Products.TryGetValue(product, out var version))
             {
-                results.Add(await RunStepAsync(IdeProductInfo.DisplayName(product), output,
-                    () => ProductAsync(product, version, request.DryRun, output, ct), ct));
+                var result = await RunStepAsync(IdeProductInfo.DisplayName(product), output,
+                    () => ProductAsync(product, version, request.DryRun, request.IgnoreSystemInstalls, output, ct), ct);
+                results.Add(result);
+                vsCodeFromSystem |= product == IdeProduct.VsCode &&
+                                    result is StepSkipped skipped && skipped.Reason.Contains(SystemWide, StringComparison.Ordinal);
             }
 
             // pi depends on Node.js, so it runs right after it.
@@ -96,7 +107,7 @@ public sealed class SetupRunner
                 if (request.Pi.HasValue)
                 {
                     results.Add(await RunStepAsync("pi", output,
-                        () => PiAsync(request.Pi.Value, request.DryRun, ct), ct));
+                        () => PiAsync(request.Pi.Value, request.DryRun, request.IgnoreSystemInstalls, ct), ct));
                 }
 
                 if (request.PiModel is not null)
@@ -109,7 +120,7 @@ public sealed class SetupRunner
 
         if (request.VsCodeExtensions.Count > 0)
         {
-            foreach (var result in await ExtensionsAsync(request, output, ct))
+            foreach (var result in await ExtensionsAsync(request, vsCodeFromSystem, output, ct))
             {
                 results.Add(result);
             }
@@ -147,7 +158,7 @@ public sealed class SetupRunner
     };
 
     private async Task<StepResult> DotnetAsync(
-        VersionRequest version, bool dryRun, ISetupOutput output, CancellationToken ct)
+        VersionRequest version, bool dryRun, bool ignoreSystem, ISetupOutput output, CancellationToken ct)
     {
         const string Step = ".NET SDK";
         var index = await _dotnetCatalog.GetIndexAsync(ct);
@@ -175,6 +186,12 @@ public sealed class SetupRunner
         var installed = _sdkDiscovery.Scan(_state.Load().ActiveVersion).FirstOrDefault(s =>
             s.Source == SdkSource.Managed &&
             string.Equals(s.Version, release.Version, StringComparison.OrdinalIgnoreCase));
+
+        if (installed is null && !ignoreSystem &&
+            await FindSystemInstallAsync(SystemTool.DotnetSdk, release.Version, ct) is { } system)
+        {
+            return SkippedForSystem(Step, release.Version, system);
+        }
 
         if (dryRun)
         {
@@ -218,7 +235,7 @@ public sealed class SetupRunner
     }
 
     private async Task<StepResult> ProductAsync(
-        IdeProduct product, VersionRequest version, bool dryRun, ISetupOutput output, CancellationToken ct)
+        IdeProduct product, VersionRequest version, bool dryRun, bool ignoreSystem, ISetupOutput output, CancellationToken ct)
     {
         var step = IdeProductInfo.DisplayName(product);
         var releases = await _ideCatalog.GetReleasesAsync(product, version switch
@@ -240,6 +257,12 @@ public sealed class SetupRunner
         _state.Load().ActiveIdes.TryGetValue(IdeProductInfo.Code(product), out var active);
         var installed = _ideDiscovery.Scan(product, active)
             .FirstOrDefault(i => string.Equals(i.Version, release.Version, StringComparison.OrdinalIgnoreCase));
+
+        if (installed is null && !ignoreSystem &&
+            await FindSystemInstallAsync(SystemToolDetector.ToSystemTool(product), release.Version, ct) is { } system)
+        {
+            return SkippedForSystem(step, release.Version, system);
+        }
 
         if (dryRun)
         {
@@ -268,7 +291,7 @@ public sealed class SetupRunner
         return new StepSucceeded(step, $"installed {release.Version}");
     }
 
-    private async Task<StepResult> PiAsync(VersionRequest version, bool dryRun, CancellationToken ct)
+    private async Task<StepResult> PiAsync(VersionRequest version, bool dryRun, bool ignoreSystem, CancellationToken ct)
     {
         const string Step = "pi";
         if (dryRun && !_pi.HasNode)
@@ -282,6 +305,11 @@ public sealed class SetupRunner
             SpecificVersion specific => specific.Version,
         }, ct);
         var installed = _pi.InstalledVersion();
+
+        if (installed is null && !ignoreSystem && await FindSystemInstallAsync(SystemTool.Pi, target, ct) is { } system)
+        {
+            return SkippedForSystem(Step, target, system);
+        }
 
         if (dryRun)
         {
@@ -317,11 +345,11 @@ public sealed class SetupRunner
 
         return new StepSucceeded(Step, PiConfigWriter.ReadCurrent(agentDir).HasApiKey
             ? $"configured {summary} as default model"
-            : $"configured {summary} as default model — API key not set yet: enter it in the UI (pi tab)");
+            : $"configured {summary} as default model — API key not set yet: enter it in the UI (pi page)");
     }
 
     private async Task<IReadOnlyList<StepResult>> ExtensionsAsync(
-        SetupRequest request, ISetupOutput output, CancellationToken ct)
+        SetupRequest request, bool vsCodeFromSystem, ISetupOutput output, CancellationToken ct)
     {
         output.WriteLine("==> VS Code extensions");
 
@@ -335,7 +363,7 @@ public sealed class SetupRunner
         else
         {
             target = _extensions.DefaultInstallation();
-            if (request.DryRun && request.Products.ContainsKey(IdeProduct.VsCode) &&
+            if (request.DryRun && request.Products.ContainsKey(IdeProduct.VsCode) && !vsCodeFromSystem &&
                 target?.Kind != VsCodeInstallationKind.Managed)
             {
                 // A real run installs the managed VS Code first and targets it.
@@ -409,6 +437,23 @@ public sealed class SetupRunner
 
         return results;
     }
+
+    /// <summary>A system-wide installation of exactly <paramref name="version" />, if any.</summary>
+    private async Task<SystemInstall?> FindSystemInstallAsync(SystemTool tool, string version, CancellationToken ct)
+    {
+        try
+        {
+            return (await _systemTools.DetectAsync(tool, ct))
+                .FirstOrDefault(i => string.Equals(i.Version, version, StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null; // detection is best-effort; never fail a step because of it
+        }
+    }
+
+    private static StepSkipped SkippedForSystem(string step, string version, SystemInstall system) =>
+        new(step, $"{version} {SystemWide} ({system.Location}); not installing a second copy");
 
     private static StepResult Report(ISetupOutput output, StepResult result)
     {

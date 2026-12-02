@@ -37,6 +37,12 @@ public sealed record SetupRequest
     /// <summary>Resolve and report only; change nothing.</summary>
     public bool DryRun { get; init; }
 
+    /// <summary>
+    /// Install even when exactly the requested version is already installed system-wide (by a
+    /// package manager, JetBrains Toolbox, nvm, ...). By default such a step is skipped.
+    /// </summary>
+    public bool IgnoreSystemInstalls { get; init; }
+
     public bool IsEmpty =>
         !Dotnet.HasValue && Products.Count == 0 && !Pi.HasValue && PiModel is null && VsCodeExtensions.Count == 0;
 }

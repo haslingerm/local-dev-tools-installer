@@ -34,8 +34,8 @@
                 <TextBlock Text="How to use it" FontSize="16" FontWeight="SemiBold"/>
                 <StackPanel Spacing="6">
                     <TextBlock TextWrapping="Wrap">
-                        <Run FontWeight="SemiBold" Text="1. Pick a tab. "/>
-                        <Run Text="Each product has its own tab. The Overview tab shows what is installed."/>
+                        <Run FontWeight="SemiBold" Text="1. Pick a tool in the sidebar. "/>
+                        <Run Text="Each tool has its own page, and the sidebar shows which version you have. If a tool is already installed on this computer by other means, its page says so — no need to install it twice. The Overview page (shown at start) lists everything."/>
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap">
                         <Run FontWeight="SemiBold" Text="2. Click the big button. "/>
@@ -54,8 +54,8 @@
                     <TextBlock TextWrapping="Wrap"
                                Text="Sitting down at a school PC with an old summer image? Two clicks get you ready:"/>
                     <StackPanel Margin="16,0,0,0" Spacing="3">
-                        <TextBlock Text="1. .NET SDK tab → Install latest"/>
-                        <TextBlock Text="2. Rider tab → Install latest, then Open Rider"/>
+                        <TextBlock Text="1. .NET SDK → Install latest"/>
+                        <TextBlock Text="2. Rider → Install latest, then Open Rider"/>
                     </StackPanel>
                     <TextBlock TextWrapping="Wrap"
                                Text="Rider will see the freshly installed .NET SDK automatically."/>
@@ -63,15 +63,21 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
+                <TextBlock Text="Got a setup block from your teacher?" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock TextWrapping="Wrap"
+                           Text="Open the Class setup page, paste the block and click 'Install all'. Everything listed is installed in one go; what you already have is skipped."/>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
                 <TextBlock Text="Scripted setup" FontSize="16" FontWeight="SemiBold"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="The same executable runs without UI when given command-line options, e.g. 'DevToolsManager setup --dotnet 11 --rider --vscode --vscode-extension ms-dotnettools.csdevkit'. Run 'DevToolsManager --help' for all options. Results of scripted runs appear in the Overview tab."/>
+                           Text="The same executable runs without UI when given command-line options, e.g. 'DevToolsManager setup --dotnet 11 --rider --vscode --vscode-extension ms-dotnettools.csdevkit'. Run 'DevToolsManager --help' for all options. Results of scripted runs appear on the Overview page."/>
             </StackPanel>
 
             <StackPanel Spacing="8">
                 <TextBlock Text="Cleaning up" FontSize="16" FontWeight="SemiBold"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="The Cleanup tab lists what this tool installed and how much disk space each version uses. Remove old versions you no longer need. The currently active version is protected from accidental deletion."/>
+                           Text="The Cleanup page lists what this tool installed and how much disk space each version uses. Remove old versions you no longer need. The currently active version is protected from accidental deletion."/>
             </StackPanel>
 
             <StackPanel Spacing="8">

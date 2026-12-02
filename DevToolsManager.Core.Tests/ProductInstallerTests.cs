@@ -48,7 +48,7 @@ public sealed class ProductInstallerTests
         var request = Request(temp, Sha256Of(archive), true) with
         {
             SideloadPath = archive,
-            SmokeTest = (_, _) => ValueTask.FromResult<SmokeTestResult>(new SmokeTestFailed("nope"))
+            SmokeTest = (_, _) => Task.FromResult<SmokeTestResult>(new SmokeTestFailed("nope"))
         };
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -102,7 +102,7 @@ public sealed class ProductInstallerTests
             {
                 contextDuringSmokeTest = SynchronizationContext.Current;
 
-                return ValueTask.FromResult<SmokeTestResult>(new SmokeTestPassed(""));
+                return Task.FromResult<SmokeTestResult>(new SmokeTestPassed(""));
             }
         };
 
@@ -141,7 +141,7 @@ public sealed class ProductInstallerTests
         isHashVerified,
         null,
         temp.Combine("sdks", "1.0.0"),
-        (_, _) => ValueTask.FromResult<SmokeTestResult>(new SmokeTestPassed("ok")));
+        (_, _) => Task.FromResult<SmokeTestResult>(new SmokeTestPassed("ok")));
 
     private static string CreateTarGz(TempDir temp, params (string Name, string Content)[] files)
     {

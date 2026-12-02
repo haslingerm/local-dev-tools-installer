@@ -40,6 +40,6 @@ public sealed record InstallRequest(
     bool IsHashVerified,
     string? SideloadPath,
     string TargetInstallDir,
-    Func<string, CancellationToken, ValueTask<SmokeTestResult>> SmokeTest,
+    Func<string, CancellationToken, Task<SmokeTestResult>> SmokeTest,
     ArchiveExtractionLimits? ExtractLimits = null,
     string CompletionMessage = "Installed successfully.");

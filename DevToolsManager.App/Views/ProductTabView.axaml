@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:DevToolsManager.App.ViewModels"
+             xmlns:disc="using:DevToolsManager.Core.Discovery"
              x:Class="DevToolsManager.App.Views.ProductTabView"
              x:DataType="vm:ProductTabViewModel">
 
@@ -15,6 +16,31 @@
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                        IsVisible="{Binding Tagline, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
+
+        <!-- Installed system-wide by other means (package manager, Toolbox, nvm, ...) -->
+        <Border DockPanel.Dock="Top"
+                IsVisible="{Binding HasSystemInstalls}"
+                BorderBrush="{DynamicResource SystemAccentColor}"
+                BorderThickness="3,0,0,0"
+                Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}"
+                CornerRadius="6" Padding="16,12" Margin="0,0,0,12">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Already installed on this computer" FontWeight="SemiBold"/>
+                <TextBlock Text="{Binding SystemInstallsHint}" TextWrapping="Wrap" FontSize="13"/>
+                <ItemsControl ItemsSource="{Binding SystemInstalls}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="disc:SystemInstall">
+                            <Grid ColumnDefinitions="140,*" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding DisplayVersion}" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Location}" FontSize="12"
+                                           TextWrapping="Wrap" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </Border>
 
         <!-- Loading shimmer -->
         <StackPanel DockPanel.Dock="Top" IsVisible="{Binding IsLoading}" Spacing="6" Margin="0,0,0,12">

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -27,6 +28,7 @@ public abstract class IdeTabViewModel : ProductTabViewModel
     private readonly IPlatformIntegration _platform;
     private readonly StateManager _stateManager;
     private readonly IdeCatalogBrowserViewModel _allVersions;
+    private readonly SystemToolDetector _systemTools;
 
     private IdeRelease? _latestRelease;
 
@@ -36,8 +38,10 @@ public abstract class IdeTabViewModel : ProductTabViewModel
         IdeDiscovery discovery,
         IdeSideloadScanner sideloadScanner,
         IPlatformIntegration platform,
-        StateManager stateManager)
+        StateManager stateManager,
+        SystemToolDetector systemTools)
     {
+        _systemTools = systemTools;
         _catalog = catalog;
         _installer = installer;
         _discovery = discovery;
@@ -54,6 +58,9 @@ public abstract class IdeTabViewModel : ProductTabViewModel
     public override string Tagline => IdeProductInfo.Comment(Product);
     public override bool SupportsOpen => IdeProductInfo.HasShortcut(Product);
     public override ViewModelBase? AllVersionsBrowser => _allVersions;
+
+    protected override Task<IReadOnlyList<SystemInstall>> DetectSystemInstallsAsync(CancellationToken ct) =>
+        _systemTools.DetectAsync(SystemToolDetector.ToSystemTool(Product), ct);
 
     protected override async Task LoadStateAsync(CancellationToken ct)
     {
@@ -133,8 +140,9 @@ public sealed class RiderTabViewModel(
     IdeDiscovery discovery,
     IdeSideloadScanner sideloadScanner,
     IPlatformIntegration platform,
-    StateManager stateManager)
-    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+    StateManager stateManager,
+    SystemToolDetector systemTools)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
 {
     protected override IdeProduct Product => IdeProduct.Rider;
 }
@@ -145,8 +153,9 @@ public sealed class WebStormTabViewModel(
     IdeDiscovery discovery,
     IdeSideloadScanner sideloadScanner,
     IPlatformIntegration platform,
-    StateManager stateManager)
-    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+    StateManager stateManager,
+    SystemToolDetector systemTools)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
 {
     protected override IdeProduct Product => IdeProduct.WebStorm;
 }
@@ -157,8 +166,9 @@ public sealed class NodeTabViewModel(
     IdeDiscovery discovery,
     IdeSideloadScanner sideloadScanner,
     IPlatformIntegration platform,
-    StateManager stateManager)
-    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+    StateManager stateManager,
+    SystemToolDetector systemTools)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
 {
     protected override IdeProduct Product => IdeProduct.NodeJs;
 
@@ -177,8 +187,9 @@ public sealed class VsCodeTabViewModel : IdeTabViewModel
         IdeSideloadScanner sideloadScanner,
         IPlatformIntegration platform,
         StateManager stateManager,
+        SystemToolDetector systemTools,
         VsCodeExtensionManager extensionManager)
-        : base(catalog, installer, discovery, sideloadScanner, platform, stateManager)
+        : base(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
     {
         _extensions = new VsCodeExtensionsViewModel(extensionManager);
     }

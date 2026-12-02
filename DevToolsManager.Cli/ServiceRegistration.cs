@@ -68,6 +68,8 @@ public static class ServiceRegistration
         sc.AddSingleton<PiAgentManager>();
         sc.AddSingleton<SetupHistory>();
         sc.AddSingleton<SetupRunner>();
+        sc.AddSingleton(_ => SystemSearchPaths.FromEnvironment());
+        sc.AddSingleton<SystemToolDetector>();
         sc.AddSingleton<InventoryService>();
 
         return sc;

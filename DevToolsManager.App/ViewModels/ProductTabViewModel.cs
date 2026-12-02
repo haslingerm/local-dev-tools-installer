@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Models;
 
 namespace DevToolsManager.App.ViewModels;
@@ -35,10 +38,12 @@ public abstract partial class ProductTabViewModel : ViewModelBase
     [NotifyPropertyChangedFor(nameof(ShowProgress))]
     [NotifyPropertyChangedFor(nameof(InstallButtonLabel))]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    [NotifyPropertyChangedFor(nameof(NavSubtitle))]
     private ProductInstallStatus _status = ProductInstallStatus.Loading;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InstallButtonLabel))]
+    [NotifyPropertyChangedFor(nameof(SystemInstallsHint))]
     private string? _latestVersion;
 
     [ObservableProperty]
@@ -47,7 +52,15 @@ public abstract partial class ProductTabViewModel : ViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
+    [NotifyPropertyChangedFor(nameof(NavSubtitle))]
     private string? _installedVersion;
+
+    /// <summary>Installations of this product that this tool did not create (package manager, Toolbox, ...).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasSystemInstalls))]
+    [NotifyPropertyChangedFor(nameof(SystemInstallsHint))]
+    [NotifyPropertyChangedFor(nameof(NavSubtitle))]
+    private IReadOnlyList<SystemInstall> _systemInstalls = [];
 
     [ObservableProperty]
     private double _progressPercent;
@@ -69,6 +82,23 @@ public abstract partial class ProductTabViewModel : ViewModelBase
         ShowAllVersions ? "▾ Hide all versions" : "▸ Show all versions";
 
     public abstract string DisplayName { get; }
+
+    public bool HasSystemInstalls => SystemInstalls.Count > 0;
+
+    public string SystemInstallsHint =>
+        LatestVersion is not null && SystemInstalls.Any(i => string.Equals(i.Version, LatestVersion, StringComparison.OrdinalIgnoreCase))
+            ? $"The latest version ({LatestVersion}) is already installed on this computer — you probably don't need to install it here."
+            : "Installed by other means, so this tool leaves it alone. Install it here only if you need a different version.";
+
+    public override string NavSubtitle => Status switch
+    {
+        ProductInstallStatus.Installing => "installing…",
+        _ when InstalledVersion is not null && Status == ProductInstallStatus.NeedsUpdate => $"{InstalledVersion} · update available",
+        _ when InstalledVersion is not null => InstalledVersion,
+        _ when HasSystemInstalls => $"system: {SystemInstalls[0].DisplayVersion}",
+        ProductInstallStatus.Loading => "…",
+        _ => "not installed",
+    };
 
     /// <summary>Tagline below the header — "The cross-platform .NET IDE" etc.</summary>
     public virtual string Tagline => "";
@@ -148,6 +178,8 @@ public abstract partial class ProductTabViewModel : ViewModelBase
 
         Status = ProductInstallStatus.Loading;
         ErrorMessage = "";
+        // Independent of the catalog, so it also works offline.
+        var systemInstalls = DetectSystemInstallsSafeAsync(ct);
         try
         {
             await LoadStateAsync(ct);
@@ -161,7 +193,24 @@ public abstract partial class ProductTabViewModel : ViewModelBase
             Status = ProductInstallStatus.CatalogUnavailable;
             ErrorMessage = ex.Message;
         }
+
+        SystemInstalls = await systemInstalls;
     }
+
+    private async Task<IReadOnlyList<SystemInstall>> DetectSystemInstallsSafeAsync(CancellationToken ct)
+    {
+        try
+        {
+            return await Task.Run(() => DetectSystemInstallsAsync(ct), ct);
+        }
+        catch (Exception)
+        {
+            return SystemInstalls;
+        }
+    }
+
+    /// <summary>System-wide installations of this product (not created by this tool).</summary>
+    protected abstract Task<IReadOnlyList<SystemInstall>> DetectSystemInstallsAsync(CancellationToken ct);
 
     [RelayCommand]
     public async Task InstallLatestAsync(CancellationToken ct)

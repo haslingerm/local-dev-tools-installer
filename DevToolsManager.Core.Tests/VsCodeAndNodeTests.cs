@@ -137,7 +137,7 @@ public sealed class VsCodeAndNodeTests
         File.WriteAllText(temp.Combine("lib", "node_modules", "npm", "bin", "npm-cli.js"), "");
         var runner = Substitute.For<IProcessRunner>();
         runner.RunAsync(Arg.Any<string>(), Arg.Any<IEnumerable<string>>(), Arg.Any<int>(), Arg.Any<CancellationToken>())
-            .Returns(call => ValueTask.FromResult(((IEnumerable<string>)call[1]).Count() == 1
+            .Returns(call => Task.FromResult(((IEnumerable<string>)call[1]).Count() == 1
                 ? new ProcessResult(0, "v26.13.1", "")
                 : new ProcessResult(0, "11.6.2", "")));
         var release = new IdeRelease(IdeProduct.NodeJs, "26.13.1", "Lithium", "", "", 0, "x.tar.gz");

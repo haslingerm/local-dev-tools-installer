@@ -9,7 +9,7 @@ public sealed class SdkSmokeTest
 
     public SdkSmokeTest(IProcessRunner runner) => _runner = runner;
 
-    public async ValueTask<SmokeTestResult> TestInstallAsync(
+    public async Task<SmokeTestResult> TestInstallAsync(
         string installDir,
         string expectedVersion,
         CancellationToken ct = default)

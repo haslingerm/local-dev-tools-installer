@@ -10,7 +10,7 @@ public sealed class StubManager
 
     public string StubDir => Path.Combine(_platform.DataDir, "stub");
 
-    public async ValueTask<string> EnsureStubAsync(CancellationToken ct = default)
+    public async Task<string> EnsureStubAsync(CancellationToken ct = default)
     {
         var stubDir = StubDir;
         Directory.CreateDirectory(stubDir);

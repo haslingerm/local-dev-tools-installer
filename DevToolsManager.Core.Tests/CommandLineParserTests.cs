@@ -137,6 +137,90 @@ public sealed class CommandLineParserTests
     public void UnknownOption_IsAnError() =>
         AssertError(CommandLineParser.Parse(["setup", "--dotnet", "--frobnicate"]), "Unknown option");
 
+    [Fact]
+    public void ConfigBlock_IsParsedLikeTheCommandLine()
+    {
+        var command = CommandLineParser.ParseConfig("""
+            # Software Development, 3rd year
+            dotnet 11
+
+            --rider
+            vscode = latest
+            vscode-extension: ms-dotnettools.csdevkit   # the C# Dev Kit
+            vscode-extension ms-dotnettools.csharp@2.1.0
+            node lts
+            pi
+            pi-base-url: https://llm.example.com:8443/v1
+            pi-model my-model
+            pi-api-key secret-key
+            """);
+        var request = AssertSetup(command);
+
+        Assert.Equal("11", Specific(request.Dotnet!.Value));
+        Assert.True(IsLatest(request.Products[IdeProduct.Rider]));
+        Assert.True(IsLatest(request.Products[IdeProduct.VsCode]));
+        Assert.True(IsLatest(request.Products[IdeProduct.NodeJs]));
+        Assert.True(request.Pi.HasValue);
+        Assert.Equal(["ms-dotnettools.csdevkit", "ms-dotnettools.csharp@2.1.0"],
+            request.VsCodeExtensions.Select(e => e.ToString()));
+        Assert.Equal("https://llm.example.com:8443/v1", request.PiModel!.BaseUrl);
+        Assert.Equal("my-model", request.PiModel.ModelId);
+
+        var commandLine = CommandLineOf(command);
+        Assert.DoesNotContain("secret-key", commandLine);
+        Assert.Contains("--pi-api-key=***", commandLine);
+    }
+
+    [Fact]
+    public void IgnoreSystem_IsOffByDefaultAndCanBeSet()
+    {
+        Assert.False(AssertSetup(CommandLineParser.ParseConfig("dotnet")).IgnoreSystemInstalls);
+        Assert.True(AssertSetup(CommandLineParser.ParseConfig("dotnet\nignore-system")).IgnoreSystemInstalls);
+        Assert.True(AssertSetup(CommandLineParser.Parse(["setup", "--rider", "--ignore-system"])).IgnoreSystemInstalls);
+    }
+
+    [Fact]
+    public void ConfigBlock_AcceptsAPastedCommandLine()
+    {
+        var request = AssertSetup(CommandLineParser.ParseConfig("""
+            DevToolsManager setup --dotnet 11 --rider \
+              --vscode-extension "ms-python.python"
+            """));
+
+        Assert.Equal("11", Specific(request.Dotnet!.Value));
+        Assert.True(request.Products.ContainsKey(IdeProduct.Rider));
+        Assert.Equal("ms-python.python", Assert.Single(request.VsCodeExtensions).ToString());
+    }
+
+    [Theory]
+    [InlineData("dotnet 11\nrdier", "Line 2: unknown setting 'rdier'")]
+    [InlineData("dotnet banana", "Invalid version for --dotnet")]
+    [InlineData("# only a comment", "Nothing to do")]
+    [InlineData("config other.txt", "cannot include another config file")]
+    [InlineData("dry-run yes", "takes no value")]
+    public void ConfigBlock_ReportsMistakes(string text, string expected) =>
+        AssertError(CommandLineParser.ParseConfig(text), expected);
+
+    [Fact]
+    public void ConfigFile_IsExpandedOnTheCommandLine()
+    {
+        using var temp = new TempDir();
+        var file = temp.Combine("class.txt");
+        File.WriteAllText(file, "dotnet 11\nvscode-extension a.b\n");
+
+        var command = CommandLineParser.Parse(["setup", "--config", file, "--rider", "--vscode-extension=c.d"]);
+        var request = AssertSetup(command);
+
+        Assert.Equal("11", Specific(request.Dotnet!.Value));
+        Assert.True(request.Products.ContainsKey(IdeProduct.Rider));
+        Assert.Equal(["a.b", "c.d"], request.VsCodeExtensions.Select(e => e.ToString()));
+        Assert.Contains("--config", CommandLineOf(command));
+    }
+
+    [Fact]
+    public void ConfigFile_MissingFileIsAUsageError() =>
+        AssertError(CommandLineParser.Parse(["setup", "--config", "/nonexistent/class.txt"]), "Cannot read config file");
+
     private static void AssertKind<T>(CliCommand command)
     {
         var actual = command switch
@@ -161,6 +245,12 @@ public sealed class CommandLineParserTests
         Assert.NotNull(message);
         Assert.Contains(expectedFragment, message);
     }
+
+    private static string CommandLineOf(CliCommand command) => command switch
+    {
+        RunSetup setup => setup.RedactedCommandLine,
+        RunGui or ShowHelp or ShowVersion or ShowStatus or CliError => throw new Xunit.Sdk.XunitException("Not a setup command."),
+    };
 
     private static SetupRequest AssertSetup(CliCommand command)
     {

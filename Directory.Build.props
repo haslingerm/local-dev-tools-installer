@@ -2,7 +2,7 @@
   <!-- Settings shared by every project in the solution. -->
   <PropertyGroup>
     <!-- Product version; release builds override it with the tag (see release.yml). -->
-    <Version>0.10.0</Version>
+    <Version>0.11.0</Version>
     <Product>Dev Tools Manager</Product>
     <Copyright>Copyright (C) 2026 Markus Haslinger. Licensed under GPL-3.0-or-later.</Copyright>
     <TargetFramework>net11.0</TargetFramework>

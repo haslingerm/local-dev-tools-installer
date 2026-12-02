@@ -4,6 +4,8 @@ Dev Tools Manager installs and manages developer tools in your user profile — 
 needed**. It is a single executable: double-click it for the desktop UI, or run it from a terminal
 or script with command-line options for a fully unattended (headless) setup.
 
+![Dev Tools Manager: the Overview page with the navigation sidebar](docs/screenshots/overview.png)
+
 It manages:
 
 | Component | Notes |
@@ -17,26 +19,74 @@ It manages:
 
 Every download is verified against the vendor's published SHA-256/SHA-512 checksum before it is
 extracted. Each product keeps an *active* version pointer, so updating or switching versions is
-atomic, and old versions can be removed in the Cleanup tab.
+atomic, and old versions can be removed on the Cleanup page.
+
+Installations that already exist on the computer (package manager, official installer, JetBrains
+Toolbox, nvm, pi's own installer, ...) are detected and shown next to every tool, so nobody
+installs a second copy of what is already there. They are never changed.
 
 Supported platforms: Linux and Windows (x64; arm64 where the vendors publish builds).
 Release binaries are published for `linux-x64` and `win-x64`.
 
 ## Desktop UI
 
-Start `DevToolsManager` without arguments (or double-click it).
+Start `DevToolsManager` without arguments (or double-click it). A sidebar on the left lists the
+pages and, for each tool, the installed version (or `system: <version>` for an installation made
+by other means).
 
-- **Overview** — what is installed and active (with versions and locations), the configured pi
-  model, VS Code extensions, and the results of recent scripted setup runs.
-- **One tab per product** — install the latest version with one click, update, open the IDE,
-  or pick any older version under *Show all versions*.
-- **VS Code tab** — manage extensions: install by id (`publisher.name`, optionally `@version`) or
+- **Overview** (start page) — what is installed and active (with versions and locations), what is
+  installed system-wide, the configured pi model, VS Code extensions, and the results of recent
+  setup runs. Links to the instructions.
+- **Instructions** — a short guide for first-time users.
+- **Class setup** — paste a [setup block](#setup-blocks-class-setup) (e.g. handed out by a
+  teacher) or open it from a file, preview it and install everything in it with one click.
+- **One page per tool** — shows any system-wide installation first ("Already installed on this
+  computer", with version and location), then installs the latest version with one click,
+  updates, opens the IDE, or picks any older version under *Show all versions*.
+- **VS Code page** — manage extensions: install by id (`publisher.name`, optionally `@version`) or
   from a local `.vsix`, remove extensions. If both a managed and a system VS Code exist, choose
   which one to manage.
-- **pi tab** — install/update pi and configure its model: base URL, model name and provider id
+- **pi page** — install/update pi and configure its model: base URL, model name and provider id
   are shown and editable; the API key has its own field, so a scripted setup can prepare
   everything else and users only paste their key.
 - **Cleanup** — remove old versions; active versions are protected.
+
+![Node.js page: a system-wide Node.js is detected and shown before installing](docs/screenshots/nodejs.png)
+
+## Setup blocks (class setup)
+
+A setup block is a plain-text list of the tools to install — the [command-line
+options](#headless--scripted-setup) without the leading `--`, one per line. Hand it out to a
+class; students paste it on the **Class setup** page (or open it as a file) and click
+*Install all*. The same block works headless with `DevToolsManager setup --config <file>`.
+
+```text
+# Software Development, 3rd year
+dotnet 11
+rider
+vscode
+vscode-extension ms-dotnettools.csdevkit
+vscode-extension ms-dotnettools.csharp
+
+# Node.js and the pi coding agent with the school's model
+# (each student enters their own API key on the pi page)
+node lts
+pi
+pi-base-url https://llm.example.com/v1
+pi-model my-model
+```
+
+- One setting per line: `name [value]`; `name = value`, `name: value` and a leading `--` work too.
+  Without a version, the latest release is installed.
+- `#` (at the start of a line or after a space) and `//` start comments; blank lines are ignored.
+- A pasted command line (`DevToolsManager setup --dotnet 11 --rider ...`, also with `\`, `^` or
+  `` ` `` line continuations) is accepted as well.
+- Unknown settings are reported with their line number before anything is installed.
+- *Preview* shows what would happen without changing anything (like `--dry-run`).
+- A tool whose exact version is already installed system-wide is skipped; add the line
+  `ignore-system` to install it anyway.
+
+![Class setup page with a pasted setup block](docs/screenshots/class-setup.png)
 
 ## Headless / scripted setup
 
@@ -62,17 +112,20 @@ Component options take an optional version; without one, the latest release is u
 | `--pi-model <name>` | Model name; becomes pi's default model |
 | `--pi-api-key <key>` / `--pi-api-key-env <VAR>` | Optional API key (or the name of an environment variable holding it) |
 | `--pi-provider <id>` | Provider id in pi's `models.json` (default: `custom`) |
+| `--config <file>` | Read settings from a [setup block](#setup-blocks-class-setup) file; can be combined with other options |
+| `--ignore-system` | Install even if exactly the resolved version is already installed system-wide |
 | `--dry-run` | Resolve versions and show what would happen without changing anything |
 
 Behaviour:
 
 - **Idempotent** — a version that is already installed and active is skipped; an installed but
-  inactive version is activated. Running the same script twice is safe (`.vsix` files are the
+  inactive version is activated. A version that is already installed system-wide (not by this
+  tool) is skipped too, unless `--ignore-system` is given. Running the same script twice is safe (`.vsix` files are the
   exception: they are always reinstalled).
 - **Independent steps** — a failing step is reported and the remaining steps still run.
 - **Exit codes** — `0` success, `1` at least one step failed, `2` invalid usage, `130` cancelled.
-- **Audit trail** — every run is recorded (API keys redacted) and shown in the UI's Overview tab;
-  `status` prints the current state.
+- **Audit trail** — every run (headless or class setup) is recorded (API keys redacted) and shown
+  on the UI's Overview page; `status` prints the current state, including system-wide installations.
 - **VS Code extensions** go to the managed VS Code if there is one, otherwise to a VS Code found
   on the system (`PATH` and the default install locations), unless `--vscode-cli` is given.
 - New `PATH` entries apply to new terminals / after logging in again.
@@ -88,7 +141,7 @@ DevToolsManager setup --dotnet 11 --rider --vscode \
 ```
 
 Web development with Node.js LTS, WebStorm and pi using a self-hosted model — the API key is left
-out and entered by each user in the pi tab of the UI:
+out and entered by each user on the pi page of the UI:
 
 ```bash
 DevToolsManager setup --node --webstorm --pi \
@@ -169,8 +222,8 @@ with stricter extraction limits.
 Below the data root: `sdks/` (.NET), `ides/<product>/<version>` (IDEs, VS Code, Node.js),
 `npm-global/` (pi), `cache/`, `state.json` and `setup-history.json`.
 
-Existing system-wide installations (from an administrator, a package manager or JetBrains
-Toolbox) are left untouched.
+Existing system-wide installations (from an administrator, a package manager, JetBrains
+Toolbox or nvm) are detected and shown, but left untouched.
 
 ## Building from source
 

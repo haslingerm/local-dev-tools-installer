@@ -56,6 +56,7 @@ public partial class App : Application
         sc.AddTransient<CatalogPageViewModel>();
         sc.AddTransient<HomeTabViewModel>();
         sc.AddTransient<OverviewTabViewModel>();
+        sc.AddTransient<ClassSetupViewModel>();
         sc.AddTransient<DotnetTabViewModel>();
         sc.AddTransient<NodeTabViewModel>();
         sc.AddTransient<PiTabViewModel>();

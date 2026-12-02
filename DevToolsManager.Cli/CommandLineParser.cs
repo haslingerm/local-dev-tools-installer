@@ -41,12 +41,79 @@ public static partial class CommandLineParser
             "-h" or "--help" or "help" or "/?" => new ShowHelp(),
             "--version" or "version" => new ShowVersion(),
             "status" => args.Count == 1 ? new ShowStatus() : new CliError("'status' takes no options."),
-            "setup" => ParseSetup(args, getEnvironmentVariable),
+            "setup" => ExpandConfigFiles(args) switch
+            {
+                (null, var error) => new CliError(error),
+                (var expanded, _) => ParseSetup(expanded, getEnvironmentVariable, Redact(args)),
+            },
             _ => new CliError($"Unknown command '{args[0]}'. Run 'DevToolsManager --help' for usage."),
         };
     }
 
-    private static CliCommand ParseSetup(IReadOnlyList<string> args, Func<string, string?> getEnv)
+    /// <summary>
+    /// Parses a setup config block (see <see cref="SetupConfig" />), e.g. one pasted into the UI.
+    /// The redacted command line of the result names the settings, with secrets masked.
+    /// </summary>
+    public static CliCommand ParseConfig(string text, Func<string, string?>? getEnvironmentVariable = null)
+    {
+        if (!SetupConfig.TryToArguments(text, out var configArgs, out var error))
+        {
+            return new CliError(error);
+        }
+
+        List<string> args = ["setup", .. configArgs];
+
+        return ParseSetup(args, getEnvironmentVariable ?? Environment.GetEnvironmentVariable, Redact(args));
+    }
+
+    /// <summary>Replaces each <c>--config &lt;file&gt;</c> with the settings in that file.</summary>
+    private static (IReadOnlyList<string>? Args, string Error) ExpandConfigFiles(IReadOnlyList<string> args)
+    {
+        var result = new List<string>(args.Count);
+        for (var i = 0; i < args.Count; i++)
+        {
+            string? path;
+            if (args[i] == "--config")
+            {
+                path = i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[++i] : null;
+            }
+            else if (args[i].StartsWith("--config=", StringComparison.Ordinal))
+            {
+                path = args[i]["--config=".Length..];
+            }
+            else
+            {
+                result.Add(args[i]);
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                return (null, "--config needs the path of a setup config file.");
+            }
+
+            string text;
+            try
+            {
+                text = File.ReadAllText(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return (null, $"Cannot read config file '{path}': {ex.Message}");
+            }
+
+            if (!SetupConfig.TryToArguments(text, out var configArgs, out var error))
+            {
+                return (null, $"{path}: {error}");
+            }
+
+            result.AddRange(configArgs);
+        }
+
+        return (result, "");
+    }
+
+    private static CliCommand ParseSetup(IReadOnlyList<string> args, Func<string, string?> getEnv, string redactedCommandLine)
     {
         VersionRequest? dotnet = null;
         VersionRequest? pi = null;
@@ -58,6 +125,7 @@ public static partial class CommandLineParser
         string? piModel = null;
         var piProvider = PiModelConfig.DefaultProviderId;
         var dryRun = false;
+        var ignoreSystem = false;
 
         for (var i = 1; i < args.Count; i++)
         {
@@ -119,6 +187,11 @@ public static partial class CommandLineParser
                 case "--dry-run":
                 {
                     dryRun = true;
+                    break;
+                }
+                case "--ignore-system":
+                {
+                    ignoreSystem = true;
                     break;
                 }
                 case "--vscode-extension" or "--vscode-extensions":
@@ -240,11 +313,12 @@ public static partial class CommandLineParser
             VsCodeExtensions = extensions,
             VsCodeCli = vsCodeCli,
             DryRun = dryRun,
+            IgnoreSystemInstalls = ignoreSystem,
         };
 
         return request.IsEmpty
             ? new CliError("Nothing to do: name at least one component (e.g. --dotnet, --rider, --vscode).")
-            : new RunSetup(request, Redact(args));
+            : new RunSetup(request, redactedCommandLine);
     }
 
     /// <summary><c>latest</c> (or <c>lts</c> for Node.js) or a version / version line.</summary>

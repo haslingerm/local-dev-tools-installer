@@ -12,7 +12,9 @@
                     <TextBlock Text="Overview" FontSize="22" FontWeight="SemiBold"/>
                     <TextBlock TextWrapping="Wrap"
                                Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                               Text="What is installed and active right now, and what recent scripted (headless) setup runs did."/>
+                               Text="What is installed and active right now — by this tool and system-wide — and what recent setup runs did."/>
+                    <HyperlinkButton Content="New here? Read the instructions →" Padding="0,2"
+                                     Command="{Binding OpenInstructionsCommand}"/>
                 </StackPanel>
                 <Button Grid.Column="1" Content="Refresh" VerticalAlignment="Top" Command="{Binding RefreshCommand}"/>
             </Grid>
@@ -36,7 +38,11 @@
                                 </TextBlock>
                                 <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding Note}"
                                            IsVisible="{Binding HasNote}"/>
-                                <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding Location}"
+                                <StackPanel IsVisible="{Binding HasSystem}" Margin="0,2,0,2">
+                                    <TextBlock FontSize="11" FontWeight="SemiBold" Text="Installed system-wide (not managed by this tool):"/>
+                                    <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding System}"/>
+                                </StackPanel>
+                                <TextBlock FontSize="11" TextWrapping="Wrap" Text="{Binding Location}" IsVisible="{Binding HasLocation}"
                                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
                             </StackPanel>
                         </Border>
@@ -53,7 +59,7 @@
             <!-- Headless runs -->
             <StackPanel Spacing="6">
                 <TextBlock Text="Recent setup runs" FontSize="16" FontWeight="SemiBold"/>
-                <TextBlock Text="No scripted setup has been run yet. See 'DevToolsManager --help'."
+                <TextBlock Text="No class or scripted setup has been run yet."
                            IsVisible="{Binding !HasRuns}"
                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
                 <ItemsControl ItemsSource="{Binding Runs}">

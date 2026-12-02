@@ -131,7 +131,7 @@ public sealed partial class PiAgentManager
     }
 
     /// <summary>Idempotently puts the npm prefix's bin dir (holding <c>pi</c>) on the user's PATH.</summary>
-    public ValueTask EnsureOnPathAsync(CancellationToken ct = default) =>
+    public Task EnsureOnPathAsync(CancellationToken ct = default) =>
         _platform.EnsureUserPathEntryAsync("npm-global", BinDir, ct);
 
     /// <summary>
@@ -151,5 +151,5 @@ public sealed partial class PiAgentManager
     private NodeToolchain RequireNode() =>
         NodeToolchain.FindManaged(_platform)
         ?? throw new InvalidOperationException(
-            "pi needs Node.js: install it first (Node.js tab, or 'setup --node').");
+            "pi needs Node.js: install it first (Node.js page, or 'setup --node').");
 }

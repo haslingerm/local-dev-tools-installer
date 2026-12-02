@@ -74,6 +74,16 @@ public sealed class VsCodeExtensionManager
             .ToList();
     }
 
+    /// <summary>The version reported by <c>code --version</c> (its first line), or <c>null</c>.</summary>
+    public async Task<string?> GetVersionAsync(VsCodeInstallation installation, CancellationToken ct = default)
+    {
+        var result = await RunCliAsync(installation, ["--version"], ListTimeoutSeconds, ct);
+        var firstLine = result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+
+        return result.Success && PathSafety.IsValidIdeVersion(firstLine) ? firstLine : null;
+    }
+
     /// <summary>Installs one extension. A pinned version is enforced with <c>--force</c>.</summary>
     public async Task InstallAsync(
         VsCodeInstallation installation, ExtensionSource source, CancellationToken ct = default)
@@ -137,7 +147,7 @@ public sealed class VsCodeExtensionManager
         }
     }
 
-    private ValueTask<ProcessResult> RunCliAsync(
+    private Task<ProcessResult> RunCliAsync(
         VsCodeInstallation installation, string[] args, int timeoutSeconds, CancellationToken ct)
     {
         return OperatingSystem.IsWindows()

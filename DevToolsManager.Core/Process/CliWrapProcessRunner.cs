@@ -5,7 +5,7 @@ namespace DevToolsManager.Core.Process;
 
 public sealed class CliWrapProcessRunner : IProcessRunner
 {
-    public async ValueTask<ProcessResult> RunAsync(
+    public async Task<ProcessResult> RunAsync(
         string executable,
         IEnumerable<string> args,
         int timeoutSeconds = 30,
@@ -29,7 +29,7 @@ public sealed class CliWrapProcessRunner : IProcessRunner
         }
     }
 
-    public async ValueTask<ProcessResult> RunRawAsync(
+    public async Task<ProcessResult> RunRawAsync(
         string executable,
         string arguments,
         int timeoutSeconds = 30,
@@ -53,7 +53,7 @@ public sealed class CliWrapProcessRunner : IProcessRunner
         }
     }
 
-    public ValueTask LaunchAsync(
+    public Task LaunchAsync(
         string executable,
         IEnumerable<string> args,
         CancellationToken ct = default)
@@ -76,6 +76,6 @@ public sealed class CliWrapProcessRunner : IProcessRunner
             TaskContinuationOptions.OnlyOnFaulted,
             TaskScheduler.Default);
 
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 }

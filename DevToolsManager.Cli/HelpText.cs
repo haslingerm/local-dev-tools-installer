@@ -27,15 +27,27 @@ public static class HelpText
           --pi-base-url <url>                  Configure an OpenAI-compatible (chat completions) model
           --pi-model <name>                    for pi and make it the default.
           --pi-api-key <key>                   Optional: without a key, an existing key is kept, or users
-          --pi-api-key-env <VAR>               enter it in the UI (pi tab). Prefer --pi-api-key-env to keep
+          --pi-api-key-env <VAR>               enter it in the UI (pi page). Prefer --pi-api-key-env to keep
                                                the key out of the process list and shell history.
           --pi-provider <id>                   Provider id in pi's models.json (default: custom).
+          --config <file>                      Read settings from a setup config file (see below).
+          --ignore-system                      Install even if exactly that version is already installed
+                                               system-wide (by default such a step is skipped).
           --dry-run                            Show what would happen; change nothing.
 
-        Steps are idempotent: already installed and active → skipped; installed but inactive → activated.
-        Every setup run is recorded and shown in the UI (Overview tab), with the API key redacted.
+        Steps are idempotent: already installed and active → skipped; installed but inactive → activated;
+        exactly that version installed system-wide (package manager, Toolbox, nvm, ...) → skipped.
+        Every setup run is recorded and shown in the UI (Overview page), with the API key redacted.
 
         Exit codes: 0 success, 1 at least one step failed, 2 invalid usage, 130 cancelled.
+
+        Setup config file / block: the same settings without "--", one per line — e.g. handed out to a
+        class and pasted into the UI ("Class setup" page) or passed with --config. '#' starts a comment.
+            # Software Development, 3rd year
+            dotnet 11
+            rider
+            vscode
+            vscode-extension ms-dotnettools.csdevkit
 
         Example:
           DevToolsManager setup --dotnet 11 --rider --vscode \

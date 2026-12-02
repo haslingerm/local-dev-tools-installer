@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
@@ -13,9 +15,11 @@ public sealed class PiTabViewModel : ProductTabViewModel
     private readonly PiAgentManager _pi;
     private readonly IPlatformIntegration _platform;
     private readonly PiConfigViewModel _config = new();
+    private readonly SystemToolDetector _systemTools;
 
-    public PiTabViewModel(PiAgentManager pi, IPlatformIntegration platform)
+    public PiTabViewModel(PiAgentManager pi, IPlatformIntegration platform, SystemToolDetector systemTools)
     {
+        _systemTools = systemTools;
         _pi = pi;
         _platform = platform;
     }
@@ -27,6 +31,9 @@ public sealed class PiTabViewModel : ProductTabViewModel
 
     public override ViewModelBase? ExtraPanel => _config;
 
+    protected override Task<IReadOnlyList<SystemInstall>> DetectSystemInstallsAsync(CancellationToken ct) =>
+        _systemTools.DetectAsync(SystemTool.Pi, ct);
+
     protected override async Task LoadStateAsync(CancellationToken ct)
     {
         _config.Reload();
@@ -34,7 +41,7 @@ public sealed class PiTabViewModel : ProductTabViewModel
         if (NodeToolchain.FindManaged(_platform) is null)
         {
             Status = ProductInstallStatus.CatalogUnavailable;
-            ErrorMessage = "pi needs Node.js. Install it in the Node.js tab first.";
+            ErrorMessage = "pi needs Node.js. Install it on the Node.js page first.";
             return;
         }
 

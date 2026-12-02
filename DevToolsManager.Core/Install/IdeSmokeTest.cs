@@ -20,7 +20,7 @@ public sealed class IdeSmokeTest
 
     public IdeSmokeTest(IProcessRunner runner) => _runner = runner;
 
-    public ValueTask<SmokeTestResult> TestInstallAsync(
+    public Task<SmokeTestResult> TestInstallAsync(
         IdeRelease release,
         string ideRoot,
         CancellationToken ct = default) =>
@@ -32,7 +32,7 @@ public sealed class IdeSmokeTest
             _ => throw new ArgumentOutOfRangeException(nameof(release), release.Product, null),
         };
 
-    private static async ValueTask<SmokeTestResult> TestJetBrainsAsync(
+    private static async Task<SmokeTestResult> TestJetBrainsAsync(
         string ideRoot,
         string expectedBuild,
         CancellationToken ct)
@@ -62,7 +62,7 @@ public sealed class IdeSmokeTest
         return new SmokeTestPassed(actual);
     }
 
-    private static async ValueTask<SmokeTestResult> TestVsCodeAsync(
+    private static async Task<SmokeTestResult> TestVsCodeAsync(
         string ideRoot,
         IdeRelease release,
         CancellationToken ct)
@@ -100,7 +100,7 @@ public sealed class IdeSmokeTest
         return new SmokeTestPassed(release.Version);
     }
 
-    private async ValueTask<SmokeTestResult> TestNodeAsync(string root, string expectedVersion, CancellationToken ct)
+    private async Task<SmokeTestResult> TestNodeAsync(string root, string expectedVersion, CancellationToken ct)
     {
         var node = Path.Combine(root, IdeProductInfo.RootMarker(IdeProduct.NodeJs));
         if (!File.Exists(node))

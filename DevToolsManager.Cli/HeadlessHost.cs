@@ -131,7 +131,7 @@ public static class HeadlessHost
 
     private static async Task PrintStatusAsync(IServiceProvider services, TextWriter stdout)
     {
-        foreach (var component in services.GetRequiredService<InventoryService>().GetComponents())
+        foreach (var component in await services.GetRequiredService<InventoryService>().GetComponentsAsync())
         {
             var others = component.InstalledVersions.Where(v => v != component.ActiveVersion).ToList();
             await stdout.WriteLineAsync(
@@ -140,6 +140,11 @@ public static class HeadlessHost
             if (component.Note.Length > 0)
             {
                 await stdout.WriteLineAsync($"{"",-20} {component.Note}");
+            }
+
+            foreach (var system in component.SystemInstalls)
+            {
+                await stdout.WriteLineAsync($"{"",-20} system-wide: {system.DisplayVersion} ({system.Location})");
             }
         }
 

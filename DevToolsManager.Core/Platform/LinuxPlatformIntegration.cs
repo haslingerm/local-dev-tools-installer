@@ -54,7 +54,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
     }
 
-    public async ValueTask WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
+    public async Task WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
     {
         var quoted = ShellQuote(activeLinkPath);
         var posixBlock = $"""
@@ -75,7 +75,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
     }
 
-    public async ValueTask EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
+    public async Task EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
     {
         PathSafety.RequireValidFileName(key, nameof(key));
         var start = $"# >>> dev-tools-manager:{key} >>>";
@@ -139,7 +139,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
     }
 
-    private static async ValueTask PatchRcFileAsync(
+    private static async Task PatchRcFileAsync(
         string rcPath, string block, string markerStart, string markerEnd, CancellationToken ct)
     {
         // Dotfile managers (stow, chezmoi, home-manager, ...) symlink rc files into $HOME.
@@ -170,7 +170,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
     }
 
-    private async ValueTask WriteFishConfigAsync(string activeLinkPath, CancellationToken ct)
+    private async Task WriteFishConfigAsync(string activeLinkPath, CancellationToken ct)
     {
         var fishConfDir = Path.Combine(_home, ".config", "fish", "conf.d");
         if (!Directory.Exists(Path.Combine(_home, ".config", "fish")))
@@ -193,7 +193,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         await AtomicFile.WriteAllTextAsync(fishConfFile, content, ct);
     }
 
-    public ValueTask CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
+    public Task CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
     {
         var fullTarget = Path.GetFullPath(targetPath);
         if (!Directory.Exists(fullTarget))
@@ -211,10 +211,10 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         Directory.CreateDirectory(DataDir);
         FileSystemLinks.RemoveLink(ActiveLinkPath); // also handles a dangling link
         File.CreateSymbolicLink(ActiveLinkPath, fullTarget);
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public ValueTask CreateOrUpdateIdeLinkAsync(
+    public Task CreateOrUpdateIdeLinkAsync(
         string productSlug,
         string targetPath,
         CancellationToken ct = default)
@@ -238,10 +238,10 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var linkPath = Path.Combine(productRoot, "active");
         FileSystemLinks.RemoveLink(linkPath); // also handles a dangling link
         File.CreateSymbolicLink(linkPath, fullTarget);
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public async ValueTask CreateOrUpdateShortcutAsync(
+    public async Task CreateOrUpdateShortcutAsync(
         IdeShortcutSpec spec,
         CancellationToken ct = default)
     {
@@ -311,7 +311,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
     }
 
-    public ValueTask RemoveShortcutAsync(
+    public Task RemoveShortcutAsync(
         string productSlug,
         string displayName,
         CancellationToken ct = default)
@@ -324,10 +324,10 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         TryDeleteFile(wrapperPath);
         TryDeleteFile(desktopPath);
 
-        return ValueTask.CompletedTask;
+        return Task.CompletedTask;
     }
 
-    public ValueTask LaunchIdeAsync(
+    public Task LaunchIdeAsync(
         string productSlug,
         string executablePath,
         CancellationToken ct = default)
@@ -343,7 +343,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         return _runner.LaunchAsync(launcher, [], ct);
     }
 
-    public async ValueTask<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default)
+    public async Task<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default)
     {
         var result = await _runner.RunAsync("bash", ["-lc", command], timeoutSeconds, ct);
         return result.Stdout;
