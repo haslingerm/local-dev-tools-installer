@@ -21,6 +21,9 @@ public sealed class StateManager
 
     private string StatePath => Path.Combine(_platform.DataDir, "state.json");
 
+    // Serializes read-modify-write across processes (UI + headless run); _lock covers threads.
+    private CrossProcessLock AcquireFileLock() => CrossProcessLock.Acquire(StatePath + ".lock");
+
     public AppState Load()
     {
         lock (_lock)
@@ -33,6 +36,7 @@ public sealed class StateManager
     {
         lock (_lock)
         {
+            using var fileLock = AcquireFileLock();
             SaveUnlocked(state);
         }
     }
@@ -42,6 +46,7 @@ public sealed class StateManager
     {
         lock (_lock)
         {
+            using var fileLock = AcquireFileLock();
             var state = LoadUnlocked();
             mutate(state);
             SaveUnlocked(state);

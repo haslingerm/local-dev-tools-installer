@@ -13,12 +13,14 @@ public static class HelpText
 
         Setup options (each component option takes an optional version; default: latest):
           --dotnet [latest|11|11.0|11.0.100]   .NET SDK: newest stable, a channel, or an exact SDK.
-          --node [lts|22|22.11.0]              Node.js incl. npm/npx (latest = newest LTS).
-          --rider [latest|2026.1|2026.1.1]     JetBrains Rider (a version line picks its newest release).
+          --node [lts|26|26.14.0]              Node.js incl. npm/npx (latest = newest LTS).
+          --rider [latest|2026|2026.1.1]       JetBrains Rider. An exact version wins; otherwise a prefix
+                                               such as 2026 picks the newest 2026.x release.
           --webstorm [latest|<version>]        JetBrains WebStorm.
           --vscode [latest|<version>]          Visual Studio Code (user-local archive build).
           --vscode-extension <ext>             VS Code extension to install; repeatable or comma-separated.
-                                               <ext> = publisher.name, publisher.name@1.2.3 or a .vsix path.
+                                               <ext> = publisher.name, publisher.name@1.2.3 or a .vsix path
+                                               (.vsix files are always (re)installed).
                                                Goes to the managed VS Code, else to a system VS Code.
           --vscode-cli <path>                  Install extensions via this 'code' launcher instead.
           --pi [latest|<version>]              pi coding agent (pi.dev); needs Node.js (--node).

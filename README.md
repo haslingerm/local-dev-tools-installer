@@ -52,7 +52,7 @@ Component options take an optional version; without one, the latest release is u
 |---|---|
 | `--dotnet [latest\|11\|11.0\|11.0.100]` | Newest stable SDK, the newest SDK of a channel, or an exact SDK |
 | `--node [lts\|26\|26.14.0]` | Node.js; `latest`/`lts` = newest LTS release |
-| `--rider [latest\|2026.1\|2026.1.1]` | JetBrains Rider (a version line picks its newest release) |
+| `--rider [latest\|2026\|2026.1.1]` | JetBrains Rider. An exact version wins; otherwise a prefix such as `2026` picks the newest `2026.x` release (same for all components) |
 | `--webstorm [latest\|<version>]` | JetBrains WebStorm |
 | `--vscode [latest\|<version>]` | Visual Studio Code |
 | `--vscode-extension <ext>` | Extension to install: `publisher.name`, `publisher.name@1.2.3` or a `.vsix` path. Repeatable or comma-separated |
@@ -67,7 +67,8 @@ Component options take an optional version; without one, the latest release is u
 Behaviour:
 
 - **Idempotent** — a version that is already installed and active is skipped; an installed but
-  inactive version is activated. Running the same script twice is safe.
+  inactive version is activated. Running the same script twice is safe (`.vsix` files are the
+  exception: they are always reinstalled).
 - **Independent steps** — a failing step is reported and the remaining steps still run.
 - **Exit codes** — `0` success, `1` at least one step failed, `2` invalid usage, `130` cancelled.
 - **Audit trail** — every run is recorded (API keys redacted) and shown in the UI's Overview tab;
@@ -117,10 +118,18 @@ DevToolsManager setup --vscode-extension ./my-extension-1.0.0.vsix --dry-run
 
 ### Windows notes
 
-The Windows build is a GUI executable. Run from `cmd`, a batch file or a CI runner, it behaves
-like a console program. From PowerShell, wait for it explicitly to get the exit code:
+The Windows build is a GUI executable (so double-clicking it shows no console window). Its output
+appears in the console it was started from, but interactive `cmd` and PowerShell do not wait for
+GUI executables — wait explicitly to get the exit code and to keep later commands from starting
+early. Batch files (`.cmd`/`.bat`) wait on their own.
+
+```bat
+start "" /wait DevToolsManager.exe setup --dotnet 11 --rider
+echo %ERRORLEVEL%
+```
 
 ```powershell
+# PowerShell, including GitHub Actions / CI runners
 $p = Start-Process .\DevToolsManager.exe -ArgumentList 'setup','--dotnet','11','--rider' -NoNewWindow -Wait -PassThru
 $p.ExitCode
 ```
@@ -146,7 +155,9 @@ Archives placed next to the executable or in the data directory's `sideload/` (.
 - VS Code: `VSCode-<platform>-<version>.zip|.tar.gz`, e.g. the official
   `VSCode-win32-x64-1.148.0.zip`; rename the Linux download to `VSCode-linux-x64-<version>.tar.gz`
 
-Sideloaded archives without a matching catalog checksum are marked as unverified.
+A sideloaded archive that matches a catalog release is verified against the catalog checksum when
+the catalog is reachable; otherwise (offline, or no catalog entry) it is installed as unverified,
+with stricter extraction limits.
 
 ## Data locations
 

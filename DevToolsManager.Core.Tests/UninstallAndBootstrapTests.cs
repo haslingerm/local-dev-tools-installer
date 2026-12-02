@@ -82,6 +82,23 @@ public sealed class UninstallAndBootstrapTests
     }
 
     [Fact]
+    public async Task Bootstrap_WhenAlreadyDone_RefreshesEnvironmentBlockOnly()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        platform.IsBootstrapped().Returns(true);
+        var state = new StateManager(platform);
+        state.Update(s => s.Bootstrapped = true);
+        var activeLinkPath = platform.ActiveLinkPath;
+
+        await new BootstrapManager(platform, state, new StubManager(platform))
+            .EnsureAsync(TestContext.Current.CancellationToken);
+
+        await platform.Received(1).WriteEnvironmentAsync(activeLinkPath, Arg.Any<CancellationToken>());
+        await platform.DidNotReceive().CreateOrUpdateLinkAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task Bootstrap_WithoutActiveSdkLinksStub()
     {
         using var temp = new TempDir();

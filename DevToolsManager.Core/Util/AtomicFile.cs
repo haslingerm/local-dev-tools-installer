@@ -6,13 +6,40 @@ namespace DevToolsManager.Core.Util;
 /// </summary>
 public static class AtomicFile
 {
-    public static async Task WriteAllTextAsync(string path, string content, CancellationToken ct = default)
+    /// <param name="unixCreateMode">
+    /// When set (Linux), the temp file is created with exactly this mode before any content is
+    /// written, and the final file keeps it — for secrets that must never be readable by others,
+    /// not even briefly.
+    /// </param>
+    public static async Task WriteAllTextAsync(
+        string path, string content, CancellationToken ct = default, UnixFileMode? unixCreateMode = null)
     {
         var tmp = TempPathFor(path);
         try
         {
-            await File.WriteAllTextAsync(tmp, content, ct);
-            CopyUnixMode(path, tmp);
+            if (unixCreateMode is { } mode && !OperatingSystem.IsWindows())
+            {
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    UnixCreateMode = mode,
+                };
+                await using (var stream = new FileStream(tmp, options))
+                await using (var writer = new StreamWriter(stream))
+                {
+                    await writer.WriteAsync(content.AsMemory(), ct);
+                }
+
+                // CreateNew applies the umask; set the exact mode explicitly (still before the rename).
+                File.SetUnixFileMode(tmp, mode);
+            }
+            else
+            {
+                await File.WriteAllTextAsync(tmp, content, ct);
+                CopyUnixMode(path, tmp);
+            }
+
             File.Move(tmp, path, true);
         }
         catch

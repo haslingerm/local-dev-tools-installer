@@ -59,14 +59,21 @@ public static class HeadlessHost
         using var cts = new CancellationTokenSource();
         ConsoleCancelEventHandler onCancel = (_, e) =>
         {
-            e.Cancel = true; // let the run unwind and record what happened
+            if (cts.IsCancellationRequested)
+            {
+                return; // second Ctrl+C: terminate immediately
+            }
+
+            // First Ctrl+C: let the run unwind and record what happened.
+            e.Cancel = true;
             cts.Cancel();
+            stdout.WriteLine("Cancelling… (press Ctrl+C again to quit immediately)");
         };
         Console.CancelKeyPress += onCancel;
 
         var output = new TextWriterOutput(stdout);
         var started = DateTimeOffset.Now;
-        IReadOnlyList<StepResult> results = [];
+        var results = new List<StepResult>();
         var exitCode = ExitSuccess;
         try
         {
@@ -75,7 +82,7 @@ public static class HeadlessHost
                 output.WriteLine("Dry run — nothing will be changed.");
             }
 
-            results = await services.GetRequiredService<SetupRunner>().RunAsync(setup.Request, output, cts.Token);
+            await services.GetRequiredService<SetupRunner>().RunAsync(setup.Request, output, results, cts.Token);
             exitCode = results.Any(r => r switch
             {
                 StepFailed => true,

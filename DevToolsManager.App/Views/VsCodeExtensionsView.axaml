@@ -20,7 +20,7 @@
             <TextBlock Text="Install into:" FontWeight="SemiBold"/>
             <ComboBox ItemsSource="{Binding Installations}"
                       SelectedItem="{Binding SelectedInstallation}"
-                      IsEnabled="{Binding HasMultipleInstallations}"
+                      IsEnabled="{Binding CanChangeInstallation}"
                       HorizontalAlignment="Stretch">
                 <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="vscode:VsCodeInstallation">

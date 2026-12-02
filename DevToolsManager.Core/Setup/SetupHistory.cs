@@ -70,6 +70,7 @@ public sealed class SetupHistory
     {
         lock (_lock)
         {
+            using var fileLock = CrossProcessLock.Acquire(HistoryPath + ".lock");
             var runs = new List<SetupRunRecord> { run };
             runs.AddRange(Load().Take(MaxRuns - 1));
             Directory.CreateDirectory(_platform.DataDir);

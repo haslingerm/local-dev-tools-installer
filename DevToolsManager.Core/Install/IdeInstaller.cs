@@ -47,16 +47,17 @@ public sealed class IdeInstaller
         var productRoot = PathSafety.CombineSafe(_platform.IdeInstallRoot, slug);
         Directory.CreateDirectory(productRoot);
         var targetInstallDir = PathSafety.CombineSafe(productRoot, release.Version);
-        EnsureNotRunning(release.Product, productRoot);
 
-        // Fetch the SHA-256 before kicking off the (much larger) archive
-        // download — fail fast if the catalog is broken.
-        var isFromCatalog = release.SideloadPath is null;
-        var expectedHash = "";
-        if (isFromCatalog)
+        // Only a reinstall replaces files a running instance may hold open; a new version goes
+        // into a new directory and never touches what is running.
+        if (Directory.Exists(targetInstallDir))
         {
-            expectedHash = await _catalog.FetchSha256Async(release, ct);
+            EnsureNotRunning(release.Product, productRoot);
         }
+
+        // Resolve the SHA-256 before kicking off the (much larger) archive download — fail fast
+        // if the catalog is broken.
+        var (expectedHash, isVerified) = await ResolveExpectedHashAsync(release, ct);
 
         var displayName = IdeProductInfo.DisplayName(release.Product);
         var request = new InstallRequest(
@@ -65,18 +66,61 @@ public sealed class IdeInstaller
             ExpectedHash: expectedHash,
             HashAlgorithm: HashAlgorithmName.SHA256,
             ExpectedSize: release.Size,
-            IsHashVerified: isFromCatalog,
+            IsHashVerified: isVerified,
             SideloadPath: release.SideloadPath,
             TargetInstallDir: targetInstallDir,
             SmokeTest: (stagingDir, c) => _smokeTest.TestInstallAsync(
                 release, ResolveIdeRoot(stagingDir, release.Product), c),
-            ExtractLimits: isFromCatalog ? null : new ArchiveExtractionLimits(),
+            ExtractLimits: isVerified ? null : new ArchiveExtractionLimits(),
             CompletionMessage: $"{displayName} {release.Version} installed.");
 
         var installedDir = await _productInstaller.InstallAsync(request, progress, ct);
         await ActivateInstalledDirAsync(release.Product, release.Version, installedDir, ct);
 
         return installedDir;
+    }
+
+    /// <summary>
+    /// Downloads always need the catalog checksum. A sideloaded archive that matches a catalog
+    /// release is verified against that release's checksum too; only when the catalog has no
+    /// checksum for it or cannot be reached (offline use) is it installed unverified.
+    /// </summary>
+    private async Task<(string Hash, bool IsVerified)> ResolveExpectedHashAsync(IdeRelease release, CancellationToken ct)
+    {
+        if (release.SideloadPath is null)
+        {
+            return (await _catalog.FetchSha256Async(release, ct), true);
+        }
+
+        if (string.IsNullOrEmpty(release.Sha256) && string.IsNullOrEmpty(release.ChecksumUrl))
+        {
+            return ("", false);
+        }
+
+        try
+        {
+            return (await _catalog.FetchSha256Async(release, ct), true);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException
+                                       || (ex is TaskCanceledException && !ct.IsCancellationRequested))
+        {
+            return ("", false);
+        }
+    }
+
+    /// <summary>
+    /// Idempotently puts a PATH tool's active directory on the user's PATH (no-op for products
+    /// reached through shortcuts). Also used to repair a removed PATH entry on re-runs.
+    /// </summary>
+    public async Task EnsurePathEntryAsync(IdeProduct product, CancellationToken ct = default)
+    {
+        if (IdeProductInfo.PathEntryForCurrentOs(product) is { } pathEntry)
+        {
+            var slug = IdeProductInfo.Slug(product);
+            var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
+            await _platform.EnsureUserPathEntryAsync(
+                slug, Path.TrimEndingDirectorySeparator(Path.Combine(activeRoot, pathEntry)), ct);
+        }
     }
 
     /// <summary>
@@ -115,11 +159,7 @@ public sealed class IdeInstaller
 
         // PATH tools (Node.js) are reached through a version-stable PATH entry below the
         // active link, so switching versions never touches the environment again.
-        if (IdeProductInfo.PathEntryForCurrentOs(product) is { } pathEntry)
-        {
-            await _platform.EnsureUserPathEntryAsync(
-                slug, Path.TrimEndingDirectorySeparator(Path.Combine(activeRoot, pathEntry)), ct);
-        }
+        await EnsurePathEntryAsync(product, ct);
 
         _stateManager.Update(s => s.ActiveIdes[IdeProductInfo.Code(product)] = version);
     }
@@ -150,9 +190,10 @@ public sealed class IdeInstaller
     }
 
     /// <summary>
-    /// Plan §8.8 — refuse to install while one of *our* managed instances is running and
-    /// holding files open. Processes whose executable lives elsewhere (system install,
-    /// Toolbox) do not block. When the executable path cannot be read, assume it is ours.
+    /// Plan §8.8 — refuse to reinstall while one of *our* managed instances is running and
+    /// holding files open. Processes whose executable lives elsewhere (system install, Toolbox)
+    /// do not block, and neither do processes whose executable cannot be read: those belong to
+    /// other users or run elevated, and cannot have been started from this user's install.
     /// </summary>
     private static void EnsureNotRunning(IdeProduct product, string productRoot)
     {
@@ -189,13 +230,14 @@ public sealed class IdeInstaller
         {
             var path = process.MainModule?.FileName;
 
-            return path is null || PathSafety.IsInsideRoot(productRoot, PathSafety.ResolveRealPath(path)) ||
-                   PathSafety.IsInsideRoot(PathSafety.ResolveRealPath(productRoot), PathSafety.ResolveRealPath(path));
+            return path is not null &&
+                   (PathSafety.IsInsideRoot(productRoot, PathSafety.ResolveRealPath(path)) ||
+                    PathSafety.IsInsideRoot(PathSafety.ResolveRealPath(productRoot), PathSafety.ResolveRealPath(path)));
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
                                        or NotSupportedException)
         {
-            return true;
+            return false;
         }
     }
 

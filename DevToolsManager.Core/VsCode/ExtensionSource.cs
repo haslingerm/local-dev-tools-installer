@@ -32,8 +32,11 @@ public static partial class ExtensionSources
     [GeneratedRegex(@"^(?<id>[A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9][A-Za-z0-9-]*)(?:@(?<ver>\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?))?$")]
     private static partial Regex ExtensionIdRegex();
 
-    // Characters that would be interpreted by cmd.exe when invoking code.cmd on Windows.
-    private static readonly char[] ShellMetaChars = ['"', '&', '|', '<', '>', '^', '%', '!', '\n', '\r'];
+    /// <summary>
+    /// Characters that cmd.exe would interpret even inside quotes (<c>%</c> expands variables)
+    /// or that break its quoting. Rejected in everything passed to <c>code.cmd</c> on Windows.
+    /// </summary>
+    internal static readonly char[] CmdMetaChars = ['"', '&', '|', '<', '>', '^', '%', '!', '\n', '\r'];
 
     /// <summary>
     /// Parses <c>publisher.name</c>, <c>publisher.name@1.2.3</c> or a path to an existing
@@ -48,7 +51,7 @@ public static partial class ExtensionSources
         if (trimmed.EndsWith(".vsix", StringComparison.OrdinalIgnoreCase))
         {
             var fullPath = System.IO.Path.GetFullPath(trimmed);
-            if (fullPath.IndexOfAny(ShellMetaChars) >= 0)
+            if (fullPath.IndexOfAny(CmdMetaChars) >= 0)
             {
                 error = $"VSIX path contains unsupported characters: '{trimmed}'.";
                 return false;

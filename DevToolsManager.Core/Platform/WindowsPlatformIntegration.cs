@@ -44,6 +44,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
             ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
 
         var currentPath = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        var changed = false;
 
         if (!PathSafety.PathListContains(currentPath, activeLinkPath, ';'))
         {
@@ -51,10 +52,21 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 ? activeLinkPath
                 : $"{activeLinkPath};{currentPath}";
             key.SetValue("Path", newPath, RegistryValueKind.ExpandString);
+            changed = true;
         }
 
-        key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
-        BroadcastSettingChange();
+        var currentRoot = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+        if (!string.Equals(currentRoot, activeLinkPath, StringComparison.OrdinalIgnoreCase))
+        {
+            key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
+            changed = true;
+        }
+
+        // The broadcast can block for seconds on hung top-level windows; only send it when needed.
+        if (changed)
+        {
+            BroadcastSettingChange();
+        }
 
         // Subprocesses (the post-switch smoke test cmd) inherit our PATH, not the registry's.
         // Without this, `cmd /c dotnet --version` can't find dotnet immediately after bootstrap.

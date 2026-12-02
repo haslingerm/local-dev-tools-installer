@@ -60,7 +60,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var posixBlock = $"""
             {MarkerStart}
             export DOTNET_ROOT={quoted}
-            case ":$PATH:" in *":{quoted}:"*) ;; *) export PATH={quoted}:$PATH ;; esac
+            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
             {MarkerEnd}
             """;
 
@@ -83,7 +83,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var quoted = ShellQuote(directory);
         var posixBlock = $"""
             {start}
-            case ":$PATH:" in *":{quoted}:"*) ;; *) export PATH={quoted}:$PATH ;; esac
+            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
             {end}
             """;
 

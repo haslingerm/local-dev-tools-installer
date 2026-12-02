@@ -66,6 +66,12 @@
         "resolved": "1.3.1",
         "contentHash": "gMG7pNjAInYlbH70DLn55yilxFH7Ji9o59aTK2MOk+6G/6l3s+UQLLSoCYyAFZZLnCNdKYMC7XiOqCR2NkJKPg=="
       },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[11.0.0, )",
+        "resolved": "11.0.0",
+        "contentHash": "gK2aq4XvChj5kvozpPHrkfKkr7zc5Z4xoTrJb4GPZzDEPMlCk0TX632bwY3LsWcX2UVcVRQBBGzsBGC2lq6YhA=="
+      },
       "Avalonia.Angle.Windows.Natives": {
         "type": "Transitive",
         "resolved": "2.1.27548.20260419",

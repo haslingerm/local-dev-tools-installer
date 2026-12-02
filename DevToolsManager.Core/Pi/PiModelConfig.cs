@@ -17,6 +17,14 @@ public sealed partial record PiModelConfig(string ProviderId, string BaseUrl, st
 {
     public const string DefaultProviderId = "custom";
 
+    /// <summary>Keeps the API key out of the compiler-generated ToString (logs, debugger).</summary>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append($"ProviderId = {ProviderId}, BaseUrl = {BaseUrl}, ApiKey = {(ApiKey is null ? "(none)" : "***")}, ModelId = {ModelId}");
+
+        return true;
+    }
+
     [GeneratedRegex("^[A-Za-z0-9][A-Za-z0-9_.-]*$")]
     private static partial Regex ProviderIdRegex();
 
@@ -31,6 +39,12 @@ public sealed partial record PiModelConfig(string ProviderId, string BaseUrl, st
         if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
         {
             return $"Invalid base URL '{BaseUrl}' (expected http(s)://...).";
+        }
+
+        // The base URL is shown in the UI, printed and recorded in the setup history.
+        if (uri.UserInfo.Length > 0)
+        {
+            return "The base URL must not contain credentials; use the API key instead.";
         }
 
         if (ApiKey is not null && ValidateApiKey(ApiKey) is { } keyError)
@@ -61,13 +75,18 @@ public sealed partial record PiModelConfig(string ProviderId, string BaseUrl, st
 }
 
 /// <summary>What pi is currently configured to use by default (never includes the key itself).</summary>
+/// <param name="IsCustomProvider">
+/// The default provider has an entry in models.json. <c>false</c> for pi's built-in providers
+/// (e.g. "anthropic"), which must not be overwritten with an OpenAI-compatible entry.
+/// </param>
 public sealed record PiCurrentConfig(
     string? ProviderId,
     string? ModelId,
     string? BaseUrl,
     string? Api,
     bool HasApiKey,
-    string MaskedApiKey);
+    string MaskedApiKey,
+    bool IsCustomProvider);
 
 /// <summary>
 /// Writes pi's custom model configuration: the provider/model into <c>models.json</c> and,
@@ -98,7 +117,7 @@ public static class PiConfigWriter
             throw new ArgumentException(error, nameof(config));
         }
 
-        Directory.CreateDirectory(agentDir);
+        EnsureAgentDir(agentDir);
 
         var modelsPath = Path.Combine(agentDir, "models.json");
         var models = await LoadObjectAsync(modelsPath, ct);
@@ -121,8 +140,7 @@ public static class PiConfigWriter
             modelList.Add(new JsonObject { ["id"] = config.ModelId });
         }
 
-        await WriteObjectAsync(modelsPath, models, ct);
-        RestrictToOwner(modelsPath); // contains the API key
+        await WriteSecretObjectAsync(modelsPath, models, ct); // contains the API key
 
         if (setAsDefault)
         {
@@ -151,8 +169,7 @@ public static class PiConfigWriter
         }
 
         provider["apiKey"] = apiKey;
-        await WriteObjectAsync(modelsPath, models, ct);
-        RestrictToOwner(modelsPath);
+        await WriteSecretObjectAsync(modelsPath, models, ct);
     }
 
     /// <summary>
@@ -161,7 +178,7 @@ public static class PiConfigWriter
     /// </summary>
     public static PiCurrentConfig ReadCurrent(string agentDir)
     {
-        var empty = new PiCurrentConfig(null, null, null, null, false, "");
+        var empty = new PiCurrentConfig(null, null, null, null, false, "", false);
         try
         {
             var settingsPath = Path.Combine(agentDir, "settings.json");
@@ -184,9 +201,11 @@ public static class PiConfigWriter
                 (string?)provider?["baseUrl"],
                 (string?)provider?["api"],
                 !string.IsNullOrEmpty(apiKey),
-                Mask(apiKey));
+                Mask(apiKey),
+                provider is not null);
         }
-        catch (Exception ex) when (ex is JsonException or IOException or InvalidOperationException)
+        catch (Exception ex) when (ex is JsonException or IOException or InvalidOperationException
+                                       or UnauthorizedAccessException)
         {
             return empty;
         }
@@ -208,10 +227,11 @@ public static class PiConfigWriter
         return current.HasApiKey ? text : text + " — API key not set";
     }
 
-    private static string Mask(string? apiKey) => apiKey switch
+    /// <summary>Short keys are fully hidden; long ones show a 3-char prefix and 4-char suffix.</summary>
+    internal static string Mask(string? apiKey) => apiKey switch
     {
         null or "" => "",
-        { Length: <= 8 } => new string('•', apiKey.Length),
+        { Length: < 20 } => "••••••••",
         _ => $"{apiKey[..3]}…{apiKey[^4..]}",
     };
 
@@ -238,11 +258,27 @@ public static class PiConfigWriter
     private static Task WriteObjectAsync(string path, JsonObject value, CancellationToken ct) =>
         AtomicFile.WriteAllTextAsync(path, value.ToJsonString(WriteOptions) + Environment.NewLine, ct);
 
-    private static void RestrictToOwner(string path)
+    /// <summary>Owner-only (0600) from the moment the temp file is created — never briefly world-readable.</summary>
+    private static Task WriteSecretObjectAsync(string path, JsonObject value, CancellationToken ct) =>
+        AtomicFile.WriteAllTextAsync(
+            path, value.ToJsonString(WriteOptions) + Environment.NewLine, ct,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+    /// <summary>A newly created agent dir is owner-only (0700); an existing one is left as the user set it.</summary>
+    private static void EnsureAgentDir(string agentDir)
     {
-        if (!OperatingSystem.IsWindows())
+        if (Directory.Exists(agentDir))
         {
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            return;
+        }
+
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(agentDir);
+        }
+        else
+        {
+            Directory.CreateDirectory(agentDir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 }

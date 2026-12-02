@@ -15,6 +15,9 @@ public sealed partial class PiConfigViewModel : ViewModelBase
 {
     private readonly string _agentDir = PiConfigWriter.DefaultAgentDir();
 
+    // The saved custom provider the key belongs to — not the (possibly edited, unsaved) form value.
+    private string? _configuredProviderId;
+
     [ObservableProperty]
     private string _currentSummary = "";
 
@@ -51,16 +54,19 @@ public sealed partial class PiConfigViewModel : ViewModelBase
     public void Reload()
     {
         var current = PiConfigWriter.ReadCurrent(_agentDir);
-        IsConfigured = current.ProviderId is not null && current.ModelId is not null;
+        IsConfigured = current.IsCustomProvider && current.ModelId is not null;
+        _configuredProviderId = current.IsCustomProvider ? current.ProviderId : null;
         HasApiKey = current.HasApiKey;
         CurrentSummary = IsConfigured
             ? $"{current.ModelId} via provider '{current.ProviderId}' at {current.BaseUrl ?? "(no base URL)"} ({current.Api ?? "api not set"})"
             : "No default model configured yet.";
         ApiKeyStatus = current.HasApiKey ? $"set ({current.MaskedApiKey})" : "not set";
 
-        ProviderId = current.ProviderId ?? PiModelConfig.DefaultProviderId;
-        BaseUrl = current.BaseUrl ?? "";
-        ModelId = current.ModelId ?? "";
+        // A built-in default provider (e.g. "anthropic") is shown above but never prefilled:
+        // saving would overwrite pi's built-in provider with an OpenAI-compatible entry.
+        ProviderId = _configuredProviderId ?? PiModelConfig.DefaultProviderId;
+        BaseUrl = _configuredProviderId is null ? "" : current.BaseUrl ?? "";
+        ModelId = _configuredProviderId is null ? "" : current.ModelId ?? "";
     }
 
     [RelayCommand]
@@ -96,9 +102,9 @@ public sealed partial class PiConfigViewModel : ViewModelBase
 
         try
         {
-            if (IsConfigured)
+            if (_configuredProviderId is { } providerId)
             {
-                await PiConfigWriter.SetApiKeyAsync(_agentDir, ProviderId.Trim(), ApiKey);
+                await PiConfigWriter.SetApiKeyAsync(_agentDir, providerId, ApiKey);
             }
             else
             {

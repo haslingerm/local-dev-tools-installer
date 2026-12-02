@@ -63,6 +63,18 @@ public sealed class SetupRunner
         SetupRequest request, ISetupOutput output, CancellationToken ct = default)
     {
         var results = new List<StepResult>();
+        await RunAsync(request, output, results, ct);
+
+        return results;
+    }
+
+    /// <summary>
+    /// Runs the request, appending each step's result to <paramref name="results" /> as soon as it
+    /// finishes — so a cancelled run still reports what it already did.
+    /// </summary>
+    public async Task RunAsync(
+        SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct = default)
+    {
 
         if (request.Dotnet.HasValue)
         {
@@ -97,10 +109,11 @@ public sealed class SetupRunner
 
         if (request.VsCodeExtensions.Count > 0)
         {
-            results.AddRange(await ExtensionsAsync(request, output, ct));
+            foreach (var result in await ExtensionsAsync(request, output, ct))
+            {
+                results.Add(result);
+            }
         }
-
-        return results;
     }
 
     private static async Task<StepResult> RunStepAsync(
@@ -239,6 +252,9 @@ public sealed class SetupRunner
         {
             if (installed.IsActive)
             {
+                // Also repairs a removed PATH entry (Node.js) on re-runs.
+                await _ideInstaller.EnsurePathEntryAsync(product, ct);
+
                 return new StepSkipped(step, $"{release.Version} already installed and active");
             }
 

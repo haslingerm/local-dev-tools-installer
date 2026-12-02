@@ -115,7 +115,11 @@ public sealed class VsCodeExtensionManager
         var pathVar = Environment.GetEnvironmentVariable("PATH") ?? "";
         foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
-            yield return Path.Combine(dir.Trim(), exeName);
+            // Relative entries (e.g. ".") would pick up a "code" from the current directory.
+            if (Path.IsPathFullyQualified(dir.Trim()))
+            {
+                yield return Path.Combine(dir.Trim(), exeName);
+            }
         }
 
         if (OperatingSystem.IsWindows())
@@ -136,17 +140,29 @@ public sealed class VsCodeExtensionManager
     private ValueTask<ProcessResult> RunCliAsync(
         VsCodeInstallation installation, string[] args, int timeoutSeconds, CancellationToken ct)
     {
-        if (!OperatingSystem.IsWindows())
+        return OperatingSystem.IsWindows()
+            ? _runner.RunRawAsync("cmd.exe", BuildCmdArguments(installation.CliPath, args), timeoutSeconds, ct)
+            : _runner.RunAsync(installation.CliPath, args, timeoutSeconds, ct);
+    }
+
+    /// <summary>
+    /// Command line for running the batch file <c>code.cmd</c> through cmd.exe:
+    /// <c>/d /s /c ""C:\...\code.cmd" "arg" ...""</c>. With <c>/s</c>, cmd strips exactly the outer
+    /// pair of quotes and runs the rest verbatim. Every part is checked for characters cmd would
+    /// still interpret inside quotes (e.g. <c>%VAR%</c>), so nothing can be injected.
+    /// </summary>
+    internal static string BuildCmdArguments(string cliPath, IEnumerable<string> args)
+    {
+        var parts = new[] { cliPath }.Concat(args).ToList();
+        foreach (var part in parts)
         {
-            return _runner.RunAsync(installation.CliPath, args, timeoutSeconds, ct);
+            if (part.IndexOfAny(ExtensionSources.CmdMetaChars) >= 0)
+            {
+                throw new ArgumentException($"Unsupported character in VS Code command argument: '{part}'.");
+            }
         }
 
-        // code.cmd is a batch file and must run through cmd.exe. "/s /c" with the whole
-        // command wrapped in an extra pair of quotes keeps cmd's quote stripping predictable.
-        // Arguments are validated ids / .vsix paths without cmd metacharacters.
-        var command = string.Join(' ', new[] { installation.CliPath }.Concat(args).Select(a => $"\"{a}\""));
-
-        return _runner.RunAsync("cmd.exe", ["/d", "/s", "/c", $"\"{command}\""], timeoutSeconds, ct);
+        return $"/d /s /c \"{string.Join(' ', parts.Select(p => $"\"{p}\""))}\"";
     }
 
     private static string Describe(ProcessResult result)

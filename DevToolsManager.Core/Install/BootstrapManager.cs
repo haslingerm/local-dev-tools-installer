@@ -41,6 +41,10 @@ public sealed class BootstrapManager
         var state = _stateManager.Load();
         if (state.Bootstrapped && _platform.IsBootstrapped())
         {
+            // Still rewrite the environment block (idempotent; only touches files whose content
+            // changes) so installs bootstrapped by an older version get the current block —
+            // e.g. the fixed PATH guard that previously let entries pile up.
+            await _platform.WriteEnvironmentAsync(_platform.ActiveLinkPath, ct);
             return;
         }
 

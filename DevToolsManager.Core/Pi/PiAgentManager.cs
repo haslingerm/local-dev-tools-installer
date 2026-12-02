@@ -59,7 +59,7 @@ public sealed partial class PiAgentManager
 
             return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -99,6 +99,7 @@ public sealed partial class PiAgentManager
 
         var node = RequireNode();
         Directory.CreateDirectory(NpmPrefix);
+        EnsureNodeOnProcessPath(node);
 
         var result = await _runner.RunAsync(
             node.NodeExecutable,
@@ -132,6 +133,20 @@ public sealed partial class PiAgentManager
     /// <summary>Idempotently puts the npm prefix's bin dir (holding <c>pi</c>) on the user's PATH.</summary>
     public ValueTask EnsureOnPathAsync(CancellationToken ct = default) =>
         _platform.EnsureUserPathEntryAsync("npm-global", BinDir, ct);
+
+    /// <summary>
+    /// npm lifecycle scripts and the pi shim run "node" from PATH. A desktop session may not have
+    /// the rc-file PATH, so put the managed Node.js first in this process (children inherit it).
+    /// </summary>
+    private static void EnsureNodeOnProcessPath(NodeToolchain node)
+    {
+        var nodeDir = Path.GetDirectoryName(node.NodeExecutable)!;
+        var path = Environment.GetEnvironmentVariable("PATH") ?? "";
+        if (!Util.PathSafety.PathListContains(path, nodeDir, Path.PathSeparator))
+        {
+            Environment.SetEnvironmentVariable("PATH", path.Length == 0 ? nodeDir : $"{nodeDir}{Path.PathSeparator}{path}");
+        }
+    }
 
     private NodeToolchain RequireNode() =>
         NodeToolchain.FindManaged(_platform)

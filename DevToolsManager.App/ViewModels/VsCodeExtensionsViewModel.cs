@@ -42,7 +42,12 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
     private string _statusMessage = "";
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanChangeInstallation))]
     private bool _isBusy;
+
+    // Set while Refresh assigns the selection itself, so the change handler does not start a
+    // second, concurrent list operation.
+    private bool _suppressSelectionLoad;
 
     public VsCodeExtensionsViewModel(VsCodeExtensionManager manager) => _manager = manager;
 
@@ -50,13 +55,28 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
 
     public bool HasMultipleInstallations => Installations.Count > 1;
 
+    /// <summary>
+    /// The target can only change while nothing is running — otherwise the list could show one
+    /// installation's extensions while another is selected (and Remove would act on that one).
+    /// </summary>
+    public bool CanChangeInstallation => HasMultipleInstallations && !IsBusy;
+
     [RelayCommand]
     private async Task RefreshAsync()
     {
         var previous = SelectedInstallation?.CliPath;
         Installations = new ObservableCollection<VsCodeInstallation>(_manager.DetectInstallations());
         OnPropertyChanged(nameof(HasMultipleInstallations));
-        SelectedInstallation = Installations.FirstOrDefault(i => i.CliPath == previous) ?? Installations.FirstOrDefault();
+        OnPropertyChanged(nameof(CanChangeInstallation));
+        _suppressSelectionLoad = true;
+        try
+        {
+            SelectedInstallation = Installations.FirstOrDefault(i => i.CliPath == previous) ?? Installations.FirstOrDefault();
+        }
+        finally
+        {
+            _suppressSelectionLoad = false;
+        }
 
         if (SelectedInstallation is null)
         {
@@ -70,7 +90,7 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
 
     partial void OnSelectedInstallationChanged(VsCodeInstallation? value)
     {
-        if (value is not null && !IsBusy)
+        if (value is not null && !_suppressSelectionLoad)
         {
             _ = LoadExtensionsAsync();
         }
@@ -78,7 +98,7 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
 
     private async Task LoadExtensionsAsync()
     {
-        if (SelectedInstallation is not { } installation)
+        if (SelectedInstallation is not { } installation || IsBusy)
         {
             return;
         }
@@ -140,11 +160,12 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
     [RelayCommand]
     private async Task RemoveAsync(InstalledExtensionItemViewModel item)
     {
-        if (SelectedInstallation is not { } installation)
+        if (SelectedInstallation is not { } installation || IsBusy)
         {
             return;
         }
 
+        IsBusy = true;
         item.IsRemoving = true;
         try
         {
@@ -156,6 +177,10 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
         {
             item.IsRemoving = false;
             StatusMessage = ex.Message;
+        }
+        finally
+        {
+            IsBusy = false;
         }
     }
 }
