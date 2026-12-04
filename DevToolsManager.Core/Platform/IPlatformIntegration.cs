@@ -52,6 +52,26 @@ public interface IPlatformIntegration
         CancellationToken ct = default);
 
     /// <summary>
+    /// Sets (or with <c>null</c> removes) a per-user environment variable for programs started
+    /// from now on — e.g. <c>JETBRAINS_LICENSE_SERVER</c>. Windows: <c>HKCU\Environment</c>; Linux:
+    /// <c>~/.config/environment.d</c> (read at the next login) and the IDE launchers of this tool.
+    /// <see cref="RemoveEnvironmentAsync" /> removes what was set here. The value must be safe
+    /// unquoted in a shell (callers validate it).
+    /// </summary>
+    public Task SetUserVariableAsync(string name, string? value, CancellationToken ct = default);
+
+    /// <summary>
+    /// Puts this program itself into the application menu (Linux) / Start Menu (Windows), running a
+    /// copy in the install location — so it can be started without the file manager (GNOME Files
+    /// does not run executables on double-click) and after the download was deleted. Only for the
+    /// published build; best-effort.
+    /// </summary>
+    public Task RegisterSelfAsync(Stream? iconPng, CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>Removes the menu entry written by <see cref="RegisterSelfAsync" />.</summary>
+    public Task UnregisterSelfAsync(CancellationToken ct = default) => Task.CompletedTask;
+
+    /// <summary>
     /// Writes the user-facing launcher for an IDE.
     /// Windows: a .lnk in the user's Start Menu.
     /// Linux: a wrapper shell script (which sets DOTNET_ROOT/PATH so the IDE sees the

@@ -82,6 +82,15 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         _ = CleanupTab.RefreshCommand.ExecuteAsync(null);
 
+        cleanup.RemovedEverything += (_, _) =>
+        {
+            _ = overview.RefreshCommand.ExecuteAsync(null);
+            foreach (var tab in ProductTabs)
+            {
+                _ = tab.RefreshCommand.ExecuteAsync(null);
+            }
+        };
+
         classSetup.Installed += (_, _) =>
         {
             foreach (var tab in ProductTabs)

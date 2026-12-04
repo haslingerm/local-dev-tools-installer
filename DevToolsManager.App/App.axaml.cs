@@ -26,9 +26,29 @@ public partial class App : Application
         {
             var vm = CreateMainViewModel(services);
             desktop.MainWindow = new MainWindow { DataContext = vm };
+            RegisterSelfInBackground(services.GetRequiredService<IPlatformIntegration>());
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>JetBrains license server, and the application menu / Start Menu entry for this program (best-effort, off the UI thread).</summary>
+    private static void RegisterSelfInBackground(IPlatformIntegration platform)
+    {
+        _ = System.Threading.Tasks.Task.Run(async () =>
+        {
+            try
+            {
+                // The school's JetBrains license server, also when nothing else is installed.
+                await DevToolsManager.Core.JetBrains.JetBrainsLicenseServer.EnsureAsync(platform);
+                await using var icon = Avalonia.Platform.AssetLoader.Open(new Uri("avares://DevToolsManager/Assets/app-icon.png"));
+                await platform.RegisterSelfAsync(icon);
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.WriteLine($"Registering the menu entry failed: {ex.Message}");
+            }
+        });
     }
 
     private static MainWindowViewModel CreateMainViewModel(IServiceProvider services)

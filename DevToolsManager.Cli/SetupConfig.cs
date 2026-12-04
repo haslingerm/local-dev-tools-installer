@@ -26,6 +26,7 @@ public static class SetupConfig
         "dotnet", "node", "pi", "rider", "webstorm", "intellij", "datagrip", "vscode",
         "vscode-extension", "vscode-extensions", "vscode-cli",
         "npm-package", "npm-packages", "dotnet-tool", "dotnet-tools",
+        "jetbrains-plugin", "jetbrains-plugins", "db-driver", "db-drivers",
         "pi-base-url", "pi-model", "pi-api-key", "pi-api-key-env", "pi-provider",
         "dry-run", "ignore-system",
     };

@@ -44,6 +44,10 @@ vscode [latest|&lt;version&gt;]         Visual Studio Code
 vscode-extension &lt;publisher.name[@version]&gt;   repeat for more extensions
 dotnet-tool &lt;id[@version]&gt;        .NET tool, e.g. dotnet-ef (repeat for more)
 npm-package &lt;name[@version]&gt;      global npm package, e.g. @angular/cli (needs node)
+jetbrains-plugin &lt;ide&gt;:&lt;plugin id&gt;  plugin for rider/webstorm/intellij/datagrip, e.g.
+                                   rider:izhangzhihao.rainbow.brackets (IDE must be closed)
+db-driver &lt;ide&gt;:&lt;driver&gt;[,...]   database drivers (experimental), e.g.
+                                   datagrip:postgresql,sqlite,mongodb,oracle
 pi [latest|&lt;version&gt;]             pi coding agent (needs node)
 pi-base-url &lt;url&gt;                 OpenAI-compatible API for pi
 pi-model &lt;name&gt;                   model name (default model of pi)

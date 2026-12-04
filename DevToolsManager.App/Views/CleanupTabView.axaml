@@ -11,6 +11,30 @@
             <TextBlock TextWrapping="Wrap"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                        Text="Reclaim disk space by removing managed installs you no longer need. Active versions and system installs are protected."/>
+            <Border Margin="0,12,0,0" Padding="12" CornerRadius="6"
+                    Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Remove everything" FontWeight="SemiBold"/>
+                    <TextBlock TextWrapping="Wrap"
+                               Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
+                               Text="Removes all .NET SDKs, IDEs, Node.js versions, npm packages and .NET tools this tool installed — also the active ones — plus its shortcuts, PATH entries and terminal setup (e.g. at the end of an exam). System-wide installations, IDE settings and pi's model configuration are kept."/>
+                    <WrapPanel Orientation="Horizontal">
+                        <Button Content="{Binding RemoveAllLabel}"
+                                Command="{Binding RemoveAllCommand}"
+                                IsEnabled="{Binding CanRemoveAll}"
+                                Foreground="White"
+                                Background="#B3261E"
+                                Margin="0,0,16,0"/>
+                        <CheckBox Content="End programs still running from the install folder"
+                                  IsChecked="{Binding EndRunningPrograms}"
+                                  IsEnabled="{Binding CanRemoveAll}"/>
+                    </WrapPanel>
+                    <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsRemovingAll}" Height="2"/>
+                    <SelectableTextBlock Text="{Binding RemoveAllLog}"
+                                         FontFamily="monospace" FontSize="12" TextWrapping="Wrap"
+                                         IsVisible="{Binding RemoveAllLog, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+            </Border>
             <TextBlock Text="{Binding StatusMessage}"
                        Margin="0,8,0,0"
                        Foreground="{DynamicResource SystemAccentColor}"
@@ -57,6 +81,10 @@
                                                                IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                                                 </StackPanel>
 
+                                                <ProgressBar Grid.Column="0" Grid.ColumnSpan="3"
+                                                             VerticalAlignment="Bottom"
+                                                             IsIndeterminate="True" Height="2"
+                                                             IsVisible="{Binding IsRemoving}"/>
                                                 <TextBlock Grid.Column="1"
                                                            Text="{Binding SizeLabel}"
                                                            VerticalAlignment="Center"
@@ -67,7 +95,7 @@
                                                         Content="{Binding RemoveLabel}"
                                                         IsEnabled="{Binding CanRemove}"
                                                         ToolTip.Tip="{Binding ActiveTooltip}"
-                                                        Command="{Binding $parent[ItemsControl].((vm:CleanupTabViewModel)DataContext).RemoveCommand}"
+                                                        Command="{Binding $parent[UserControl].((vm:CleanupTabViewModel)DataContext).RemoveCommand}"
                                                         CommandParameter="{Binding}"/>
                                             </Grid>
                                         </Border>

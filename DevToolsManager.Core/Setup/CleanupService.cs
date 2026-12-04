@@ -93,7 +93,7 @@ public sealed class CleanupService
         var dataDir = _platform.DataDir;
         output.WriteLine($"Removing everything below {dataDir} that this tool installed.");
 
-        var running = RunningFrom(dataDir);
+        var running = RunningProcesses.Inside(dataDir);
         if (running.Count > 0)
         {
             var names = string.Join(", ", running.Select(p => $"{p.ProcessName} ({p.Id})").Distinct());
@@ -135,6 +135,9 @@ public sealed class CleanupService
             }
         }
 
+        results.Add(await StepAsync(output, "Dev Tools Manager menu entry", dryRun, "application menu / Start Menu",
+            () => _platform.UnregisterSelfAsync(ct)));
+
         results.Add(await StepAsync(output, "environment", dryRun, "PATH entries, DOTNET_ROOT and terminal setup",
             () => _platform.RemoveEnvironmentAsync(ct)));
 
@@ -145,11 +148,14 @@ public sealed class CleanupService
 
         foreach (var dir in OwnedDirectories.Select(d => Path.Combine(dataDir, d)).Where(Directory.Exists))
         {
-            results.Add(await StepAsync(output, Path.GetFileName(dir), dryRun, dir, () =>
-            {
-                DeleteTree(dir);
-                return Task.CompletedTask;
-            }));
+            // This program itself may run from bin/ (menu entry): it stays until it is closed.
+            var keep = Environment.ProcessPath is { } self && PathSafety.IsInsideRoot(dir, self) ? self : null;
+            results.Add(await StepAsync(output, Path.GetFileName(dir), dryRun,
+                keep is null ? dir : $"{dir}; the running Dev Tools Manager stays until it is closed", () =>
+                {
+                    DeleteTree(dir, keep);
+                    return Task.CompletedTask;
+                }));
         }
 
         if (!dryRun)
@@ -178,7 +184,7 @@ public sealed class CleanupService
     }
 
     /// <summary>Deletes a tree without following links (junctions to system SDKs stay untouched).</summary>
-    private static void DeleteTree(string dir)
+    private static void DeleteTree(string dir, string? keep = null)
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.TopDirectoryOnly))
         {
@@ -188,7 +194,12 @@ public sealed class CleanupService
             }
             else if (Directory.Exists(entry))
             {
-                DeleteTree(entry);
+                DeleteTree(entry, keep);
+            }
+            else if (keep is not null && string.Equals(Path.GetFullPath(entry), Path.GetFullPath(keep),
+                         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                continue;
             }
             else
             {
@@ -197,37 +208,10 @@ public sealed class CleanupService
             }
         }
 
-        Directory.Delete(dir);
-    }
-
-    private static List<System.Diagnostics.Process> RunningFrom(string dataDir)
-    {
-        var result = new List<System.Diagnostics.Process>();
-        var self = Environment.ProcessId;
-        foreach (var process in System.Diagnostics.Process.GetProcesses())
+        if (keep is null || !Directory.EnumerateFileSystemEntries(dir).Any())
         {
-            string? path = null;
-            try
-            {
-                path = process.Id == self ? null : process.MainModule?.FileName;
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
-                                           or NotSupportedException or UnauthorizedAccessException)
-            {
-                // other users' / protected processes
-            }
-
-            if (path is not null && PathSafety.IsInsideRoot(dataDir, path))
-            {
-                result.Add(process);
-            }
-            else
-            {
-                process.Dispose();
-            }
+            Directory.Delete(dir);
         }
-
-        return result;
     }
 
     private static void DisposeAll(List<System.Diagnostics.Process> processes)

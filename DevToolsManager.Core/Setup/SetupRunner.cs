@@ -8,6 +8,8 @@ using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.State;
 using DevToolsManager.Core.Util;
 using DevToolsManager.Core.VsCode;
+using DevToolsManager.Core.JetBrains;
+using DevToolsManager.Core.Platform;
 
 namespace DevToolsManager.Core.Setup;
 
@@ -40,6 +42,9 @@ public sealed class SetupRunner
     private readonly SystemToolDetector _systemTools;
     private readonly NpmGlobalPackages _npmPackages;
     private readonly DotnetToolPackages _dotnetTools;
+    private readonly IPlatformIntegration _platform;
+    private readonly JetBrainsIdeLocator _jetBrainsIdes;
+    private readonly JetBrainsCustomizer _jetBrains;
 
     public SetupRunner(
         ReleasesCatalogClient dotnetCatalog,
@@ -55,8 +60,14 @@ public sealed class SetupRunner
         PiAgentManager pi,
         SystemToolDetector systemTools,
         NpmGlobalPackages npmPackages,
-        DotnetToolPackages dotnetTools)
+        DotnetToolPackages dotnetTools,
+        IPlatformIntegration platform,
+        JetBrainsIdeLocator jetBrainsIdes,
+        JetBrainsCustomizer jetBrains)
     {
+        _platform = platform;
+        _jetBrainsIdes = jetBrainsIdes;
+        _jetBrains = jetBrains;
         _npmPackages = npmPackages;
         _dotnetTools = dotnetTools;
         _systemTools = systemTools;
@@ -89,6 +100,11 @@ public sealed class SetupRunner
     public async Task RunAsync(
         SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct = default)
     {
+        // Always (also on the very first run): the school's JetBrains license server.
+        if (JetBrainsLicenseServer.Configured() is not null)
+        {
+            results.Add(await RunStepAsync("JetBrains license server", output, () => LicenseServerAsync(request.DryRun, ct), ct));
+        }
 
         if (request.Dotnet.HasValue)
         {
@@ -130,11 +146,152 @@ public sealed class SetupRunner
             }
         }
 
+        // Plugins and drivers go into the IDEs installed (or found) above.
+        foreach (var product in ProductOrder.Where(p => IdeProductInfo.Family(p) == IdeFamily.JetBrains))
+        {
+            await JetBrainsExtrasAsync(product, request, output, results, ct);
+        }
+
         if (request.VsCodeExtensions.Count > 0)
         {
             foreach (var result in await ExtensionsAsync(request, vsCodeFromSystem, output, ct))
             {
                 results.Add(result);
+            }
+        }
+    }
+
+    private async Task<StepResult> LicenseServerAsync(bool dryRun, CancellationToken ct)
+    {
+        const string Step = "JetBrains license server";
+        var url = JetBrainsLicenseServer.Configured()!;
+        if (Environment.GetEnvironmentVariable(JetBrainsLicenseServer.Variable) == url)
+        {
+            if (!dryRun)
+            {
+                await JetBrainsLicenseServer.EnsureAsync(_platform, ct); // repairs a removed file / registry value
+            }
+
+            return new StepSkipped(Step, $"{url} already set");
+        }
+
+        if (dryRun)
+        {
+            return new StepSucceeded(Step, $"would set {JetBrainsLicenseServer.Variable}={url}");
+        }
+
+        await JetBrainsLicenseServer.EnsureAsync(_platform, ct);
+
+        return new StepSucceeded(Step, OperatingSystem.IsWindows()
+            ? $"set {JetBrainsLicenseServer.Variable}={url} (IDEs started from now on offer it on activation)"
+            : $"set {JetBrainsLicenseServer.Variable}={url} (for IDEs started from this tool's menu entries now, for all after the next login)");
+    }
+
+    /// <summary>
+    /// Plugins and database drivers of one JetBrains IDE: one headless IDE run for all plugins,
+    /// one for all drivers; a result per plugin / driver.
+    /// </summary>
+    private async Task JetBrainsExtrasAsync(
+        IdeProduct product, SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct)
+    {
+        var name = IdeProductInfo.DisplayName(product);
+        var plugins = request.JetBrainsPlugins.Where(p => p.Product == product).Select(p => p.PluginId)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var drivers = request.DatabaseDrivers.Where(d => d.Product == product).Select(d => d.Driver).Distinct().ToList();
+        if (plugins.Count == 0 && drivers.Count == 0)
+        {
+            return;
+        }
+
+        var steps = plugins.Select(id => $"{name} plugin {id}")
+            .Concat(drivers.Select(d => $"{name} database driver {d.DisplayName}"))
+            .ToList();
+        output.WriteLine($"==> {name} plugins and database drivers");
+
+        void ReportAll(Func<string, StepResult> make)
+        {
+            foreach (var step in steps)
+            {
+                results.Add(Report(output, make(step)));
+            }
+        }
+
+        JetBrainsIde? ide;
+        try
+        {
+            ide = await _jetBrainsIdes.FindAsync(product, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            ReportAll(step => new StepFailed(step, ex.Message));
+            return;
+        }
+
+        if (ide is null)
+        {
+            ReportAll(step => request.DryRun && request.Products.ContainsKey(product)
+                ? new StepSucceeded(step, $"would install once {name} is installed")
+                : new StepFailed(step, $"{name} is not installed (add '{IdeProductInfo.Slug(product)}' to the setup)"));
+            return;
+        }
+
+        var where = $"{name} {ide.Version}{(ide.IsManaged ? "" : $" ({ide.InstallDir})")}";
+        if (request.DryRun)
+        {
+            ReportAll(step => new StepSucceeded(step, $"would install into {where}"));
+            return;
+        }
+
+        if (JetBrainsCustomizer.Blocker(ide) is { } blocker)
+        {
+            ReportAll(step => new StepFailed(step, blocker));
+            return;
+        }
+
+        if (plugins.Count > 0)
+        {
+            try
+            {
+                var outcomes = await _jetBrains.InstallPluginsAsync(ide, plugins, ct);
+                foreach (var id in plugins)
+                {
+                    var step = $"{name} plugin {id}";
+                    results.Add(Report(output, outcomes.GetValueOrDefault(id, PluginOutcome.Installed) switch
+                    {
+                        PluginOutcome.Installed => new StepSucceeded(step, $"installed into {where}"),
+                        PluginOutcome.AlreadyInstalled => new StepSkipped(step, $"already installed in {where}"),
+                        _ => new StepFailed(step, "no such plugin on the JetBrains Marketplace (or none compatible with this version); use the Plugin ID from its Marketplace page"),
+                    }));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                foreach (var id in plugins)
+                {
+                    results.Add(Report(output, new StepFailed($"{name} plugin {id}", ex.Message)));
+                }
+            }
+        }
+
+        if (drivers.Count > 0)
+        {
+            try
+            {
+                var versions = await _jetBrains.SetUpDriversAsync(ide, drivers, ct);
+                foreach (var driver in drivers)
+                {
+                    var step = $"{name} database driver {driver.DisplayName}";
+                    results.Add(Report(output, versions.TryGetValue(driver, out var version)
+                        ? new StepSucceeded(step, $"{version} downloaded for {where} (experimental)")
+                        : new StepFailed(step, "the IDE did not download it")));
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                foreach (var driver in drivers)
+                {
+                    results.Add(Report(output, new StepFailed($"{name} database driver {driver.DisplayName}", ex.Message)));
+                }
             }
         }
     }

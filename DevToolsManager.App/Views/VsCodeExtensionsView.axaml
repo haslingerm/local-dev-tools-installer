@@ -56,7 +56,7 @@
                                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
                             <Button Grid.Column="2" Content="Remove"
                                     IsEnabled="{Binding !IsRemoving}"
-                                    Command="{Binding $parent[ItemsControl].((vm:VsCodeExtensionsViewModel)DataContext).RemoveCommand}"
+                                    Command="{Binding $parent[UserControl].((vm:VsCodeExtensionsViewModel)DataContext).RemoveCommand}"
                                     CommandParameter="{Binding}"/>
                         </Grid>
                     </Border>

@@ -47,6 +47,12 @@ public static class HelpText
           --dotnet-tool <id[@version]>         .NET tool from nuget.org (e.g. dotnet-ef, dotnet-ef@9); uses the
                                                managed .NET SDK, else a dotnet on PATH. Repeatable.
                                                Both are installed below the install location and put on PATH.
+          --jetbrains-plugin <ide>:<id>[,...]  JetBrains Marketplace plugin (the "Plugin ID" from its page) for
+                                               rider, webstorm, intellij or datagrip, e.g.
+                                               rider:izhangzhihao.rainbow.brackets. The IDE must be closed.
+          --db-driver <ide>:<driver>[,...]     Download database drivers for the IDE's database tools
+                                               (experimental): postgresql, sqlite, mongodb, oracle, mysql,
+                                               mariadb, sqlserver, h2 — e.g. datagrip:postgresql,sqlite.
           --config <file>                      Read settings from a setup config file (see below).
           --ignore-system                      Install even if exactly that version is already installed
                                                system-wide (by default such a step is skipped).
@@ -55,6 +61,9 @@ public static class HelpText
         Steps are idempotent: already installed and active → skipped; installed but inactive → activated;
         exactly that version installed system-wide (package manager, Toolbox, nvm, ...) → skipped.
         Every setup run is recorded and shown in the UI (Overview page), with the API key redacted.
+        Every run (and every start of the UI) also sets JETBRAINS_LICENSE_SERVER for the user, so the
+        JetBrains IDEs offer the school's license server on activation (override or turn off with
+        DEVTOOLS_MANAGER_JETBRAINS_LICENSE_SERVER=<url>|none).
 
         Exit codes: 0 success, 1 at least one step failed, 2 invalid usage, 130 cancelled.
 
@@ -67,6 +76,8 @@ public static class HelpText
             vscode-extension ms-dotnettools.csdevkit
             dotnet-tool dotnet-ef
             npm-package @angular/cli
+            jetbrains-plugin rider:izhangzhihao.rainbow.brackets
+            db-driver datagrip:postgresql,sqlite
 
         Example:
           DevToolsManager setup --dotnet 11 --rider --vscode \

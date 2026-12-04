@@ -1,3 +1,4 @@
+using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
@@ -27,6 +28,18 @@ public sealed record PackageRequest(PackageKind Kind, string Id, VersionRequest 
     };
 }
 
+/// <summary>A JetBrains Marketplace plugin for one IDE: <c>rider:izhangzhihao.rainbow.brackets</c>.</summary>
+public sealed record JetBrainsPluginRequest(IdeProduct Product, string PluginId)
+{
+    public override string ToString() => $"{IdeProductInfo.Slug(Product)}:{PluginId}";
+}
+
+/// <summary>A database driver for one JetBrains IDE: <c>datagrip:postgresql</c>.</summary>
+public sealed record DatabaseDriverRequest(IdeProduct Product, DatabaseDriver Driver)
+{
+    public override string ToString() => $"{IdeProductInfo.Slug(Product)}:{Driver.Name}";
+}
+
 /// <summary>Everything a headless <c>setup</c> run should ensure.</summary>
 public sealed record SetupRequest
 {
@@ -45,6 +58,12 @@ public sealed record SetupRequest
     /// <summary>Global npm packages and .NET tools, in the order given.</summary>
     public IReadOnlyList<PackageRequest> Packages { get; init; } = [];
 
+    /// <summary>JetBrains plugins to install, per IDE.</summary>
+    public IReadOnlyList<JetBrainsPluginRequest> JetBrainsPlugins { get; init; } = [];
+
+    /// <summary>Database drivers to download for the IDEs' database tools, per IDE (experimental).</summary>
+    public IReadOnlyList<DatabaseDriverRequest> DatabaseDrivers { get; init; } = [];
+
     /// <summary>Explicit VS Code CLI for extension installs (otherwise: managed, then system).</summary>
     public string? VsCodeCli { get; init; }
 
@@ -59,7 +78,7 @@ public sealed record SetupRequest
 
     public bool IsEmpty =>
         !Dotnet.HasValue && Products.Count == 0 && !Pi.HasValue && PiModel is null && VsCodeExtensions.Count == 0 &&
-        Packages.Count == 0;
+        Packages.Count == 0 && JetBrainsPlugins.Count == 0 && DatabaseDrivers.Count == 0;
 }
 
 public sealed record StepSucceeded(string Step, string Detail);

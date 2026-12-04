@@ -5,6 +5,7 @@ using DevToolsManager.Core.Catalog.Node;
 using DevToolsManager.Core.Catalog.VsCode;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
@@ -75,6 +76,8 @@ public static class ServiceRegistration
         sc.AddSingleton<SystemToolDetector>();
         sc.AddSingleton<InventoryService>();
         sc.AddSingleton<CleanupService>();
+        sc.AddSingleton<JetBrainsIdeLocator>();
+        sc.AddSingleton<JetBrainsCustomizer>();
 
         return sc;
     }

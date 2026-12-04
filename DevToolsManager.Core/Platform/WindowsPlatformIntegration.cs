@@ -97,8 +97,56 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         return Task.CompletedTask;
     }
 
-    public Task RemoveEnvironmentAsync(CancellationToken ct = default)
+    /// <summary>Values this tool wrote to HKCU\Environment (other than PATH / DOTNET_ROOT), so cleanup removes only those.</summary>
+    private const string OwnedVariablesKey = @"Software\DevToolsManager\OwnedVariables";
+
+    public Task SetUserVariableAsync(string name, string? value, CancellationToken ct = default)
     {
+        using (var env = Registry.CurrentUser.CreateSubKey("Environment", writable: true))
+        using (var owned = Registry.CurrentUser.CreateSubKey(OwnedVariablesKey, writable: true))
+        {
+            var current = env.GetValue(name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            if (value is null)
+            {
+                // Only a value this tool wrote (and nobody changed since).
+                if (current is not null && current == owned.GetValue(name) as string)
+                {
+                    env.DeleteValue(name, throwOnMissingValue: false);
+                    WindowsNative.BroadcastSettingChange();
+                }
+
+                owned.DeleteValue(name, throwOnMissingValue: false);
+            }
+            else
+            {
+                if (current != value)
+                {
+                    env.SetValue(name, value, RegistryValueKind.String);
+                    WindowsNative.BroadcastSettingChange();
+                }
+
+                owned.SetValue(name, value, RegistryValueKind.String);
+            }
+        }
+
+        Environment.SetEnvironmentVariable(name, value);
+
+        return Task.CompletedTask;
+    }
+
+    public async Task RemoveEnvironmentAsync(CancellationToken ct = default)
+    {
+        string[] ownedNames;
+        using (var owned = Registry.CurrentUser.OpenSubKey(OwnedVariablesKey))
+        {
+            ownedNames = owned?.GetValueNames() ?? [];
+        }
+
+        foreach (var name in ownedNames)
+        {
+            await SetUserVariableAsync(name, null, ct);
+        }
+
         using (var key = Registry.CurrentUser.CreateSubKey("Environment", writable: true))
         {
             var changed = false;
@@ -125,8 +173,6 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
 
         // No entries: removes the cmd AutoRun segment and the PowerShell profile blocks.
         _environmentNotes = WindowsShellHooks.Apply(DataDir, [], null);
-
-        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -229,65 +275,7 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
     /// A copy in the install location, because the downloaded executable may be moved or deleted.
     /// <c>null</c> for development builds (not a single file), which keep direct shortcuts.
     /// </summary>
-    private string? EnsureLauncherCopy()
-    {
-        var self = Environment.ProcessPath;
-        if (self is null || !string.Equals(Path.GetFileName(self), "DevToolsManager.exe", StringComparison.OrdinalIgnoreCase) ||
-            File.Exists(Path.Combine(Path.GetDirectoryName(self)!, "DevToolsManager.dll")))
-        {
-            return null;
-        }
-
-        var binDir = Path.Combine(DataDir, "bin");
-        var copy = Path.Combine(binDir, "DevToolsManager.exe");
-        if (string.Equals(Path.GetFullPath(self), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase))
-        {
-            return copy;
-        }
-
-        try
-        {
-            var source = new FileInfo(self);
-            var target = new FileInfo(copy);
-            if (target.Exists && target.Length == source.Length && target.LastWriteTimeUtc == source.LastWriteTimeUtc)
-            {
-                return copy;
-            }
-
-            Directory.CreateDirectory(binDir);
-            var temp = copy + ".new";
-            File.Copy(self, temp, overwrite: true);
-            File.SetLastWriteTimeUtc(temp, source.LastWriteTimeUtc);
-            if (target.Exists)
-            {
-                // A running executable cannot be overwritten, but it can be renamed.
-                var old = copy + ".old";
-                File.Delete(old);
-                File.Move(copy, old);
-            }
-
-            File.Move(temp, copy);
-            TryDelete(copy + ".old");
-
-            return copy;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return File.Exists(copy) ? copy : null;
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            File.Delete(path);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // still running; removed next time
-        }
-    }
+    private string? EnsureLauncherCopy() => LauncherCopy.Ensure(DataDir);
 
     public async Task CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
     {
@@ -390,6 +378,37 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         else
         {
             WindowsNative.CreateShortcut(lnkPath, spec.ExecutablePath, workingDir, spec.Comment, spec.IconPath);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private const string SelfShortcutName = "Dev Tools Manager.lnk";
+
+    public Task RegisterSelfAsync(Stream? iconPng, CancellationToken ct = default)
+    {
+        // The .exe carries its own icon; iconPng is for the Linux menu entry.
+        if (EnsureLauncherCopy() is { } launcher)
+        {
+            var startMenu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+            Directory.CreateDirectory(startMenu);
+            WindowsNative.CreateShortcut(
+                Path.Combine(startMenu, SelfShortcutName), launcher, Path.GetDirectoryName(launcher)!,
+                "Install .NET, Node.js, IDEs and tools for the current user", launcher);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task UnregisterSelfAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            File.Delete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), SelfShortcutName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // best-effort
         }
 
         return Task.CompletedTask;

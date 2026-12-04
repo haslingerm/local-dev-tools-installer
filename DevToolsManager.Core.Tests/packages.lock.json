@@ -182,7 +182,7 @@
       "devtoolsmanager.cli": {
         "type": "Project",
         "dependencies": {
-          "DevToolsManager.Core": "[0.12.0, )",
+          "DevToolsManager.Core": "[1.0.0, )",
           "Microsoft.Extensions.DependencyInjection": "[11.0.0, )"
         }
       },

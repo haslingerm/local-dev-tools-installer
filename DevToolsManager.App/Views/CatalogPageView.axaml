@@ -30,7 +30,7 @@
                                         HorizontalContentAlignment="Stretch"
                                         HorizontalAlignment="Stretch"
                                         Background="Transparent"
-                                        Command="{Binding $parent[ItemsControl].((vm:CatalogPageViewModel)DataContext).ExpandChannelCommand}"
+                                        Command="{Binding $parent[UserControl].((vm:CatalogPageViewModel)DataContext).ExpandChannelCommand}"
                                         CommandParameter="{Binding}">
                                     <TextBlock Text="{Binding Header}"
                                                FontWeight="SemiBold"
@@ -93,7 +93,7 @@
                                                             VerticalAlignment="Center"
                                                             IsEnabled="{Binding IsInstalling, Converter={x:Static BoolConverters.Not}}"
                                                             IsVisible="{Binding IsInstalled, Converter={x:Static BoolConverters.Not}}"
-                                                            Command="{Binding $parent[ItemsControl].((vm:CatalogPageViewModel)DataContext).InstallCommand}"
+                                                            Command="{Binding $parent[UserControl].((vm:CatalogPageViewModel)DataContext).InstallCommand}"
                                                             CommandParameter="{Binding}"/>
                                                 </Grid>
                                             </Border>

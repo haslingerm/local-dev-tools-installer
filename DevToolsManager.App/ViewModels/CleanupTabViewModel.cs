@@ -10,6 +10,7 @@ using CommunityToolkit.Mvvm.Input;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.State;
 using DevToolsManager.Core.Util;
 
@@ -37,6 +38,32 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     private readonly SdkUninstaller _sdkUninstaller;
     private readonly IdeUninstaller _ideUninstaller;
     private readonly StateManager _stateManager;
+    private readonly CleanupService _cleanup;
+
+    /// <summary>Raised after "Remove everything" ran, so the other pages can refresh.</summary>
+    public event EventHandler? RemovedEverything;
+
+    /// <summary>First click on "Remove everything" arms it; the second (within a few seconds) runs it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RemoveAllLabel))]
+    private bool _isConfirmingRemoveAll;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRemoveAll))]
+    private bool _isRemovingAll;
+
+    /// <summary>End programs (IDEs, node, ...) still running from the install location.</summary>
+    [ObservableProperty]
+    private bool _endRunningPrograms;
+
+    [ObservableProperty]
+    private string _removeAllLog = "";
+
+    private CancellationTokenSource? _removeAllConfirmCts;
+
+    public bool CanRemoveAll => !IsRemovingAll;
+
+    public string RemoveAllLabel => IsConfirmingRemoveAll ? "Click again to remove everything" : "Remove everything…";
 
     [ObservableProperty]
     private ObservableCollection<CleanupGroupViewModel> _groups = [];
@@ -60,8 +87,10 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         IdeDiscovery ideDiscovery,
         SdkUninstaller sdkUninstaller,
         IdeUninstaller ideUninstaller,
-        StateManager stateManager)
+        StateManager stateManager,
+        CleanupService cleanup)
     {
+        _cleanup = cleanup;
         _sdkDiscovery = sdkDiscovery;
         _ideDiscovery = ideDiscovery;
         _sdkUninstaller = sdkUninstaller;
@@ -160,6 +189,71 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         _ => $"Total managed: {bytes / 1_073_741_824.0:F2} GB",
     };
 
+    /// <summary>
+    /// Removes everything this tool installed and changed (like <c>cleanup --all</c>): all versions,
+    /// global packages, shortcuts, PATH / terminal setup. Two clicks, like the per-row removal.
+    /// </summary>
+    [RelayCommand]
+    private async Task RemoveAllAsync()
+    {
+        if (IsRemovingAll)
+        {
+            return;
+        }
+
+        if (!IsConfirmingRemoveAll)
+        {
+            _removeAllConfirmCts?.Cancel();
+            _removeAllConfirmCts = new CancellationTokenSource();
+            IsConfirmingRemoveAll = true;
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(4), _removeAllConfirmCts.Token);
+                IsConfirmingRemoveAll = false;
+            }
+            catch (OperationCanceledException)
+            {
+                // second click
+            }
+
+            return;
+        }
+
+        _removeAllConfirmCts?.Cancel();
+        IsConfirmingRemoveAll = false;
+        DisarmConfirmation();
+        IsRemovingAll = true;
+        StatusMessage = "";
+        RemoveAllLog = "";
+        var output = new UiOutput(line => RemoveAllLog += (RemoveAllLog.Length == 0 ? "" : "\n") + line);
+        var force = EndRunningPrograms;
+        try
+        {
+            // Deleting gigabytes is synchronous I/O: keep it off the UI thread.
+            var results = await Task.Run(() => _cleanup.RemoveAllAsync(dryRun: false, force, output));
+            var failed = results.Count(r => r is StepFailed);
+            StatusMessage = failed == 0
+                ? "Everything this tool installed was removed. Settings of the tools themselves were kept."
+                : $"{failed} step(s) failed — see below.";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Failed: {ex.Message}";
+        }
+        finally
+        {
+            IsRemovingAll = false;
+            await RefreshAsync(CancellationToken.None);
+            RemovedEverything?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Collects the cleanup's output lines on the UI thread.</summary>
+    private sealed class UiOutput(Action<string> append) : ISetupOutput
+    {
+        public void WriteLine(string line) => Avalonia.Threading.Dispatcher.UIThread.Post(() => append(line));
+    }
+
     [RelayCommand]
     private async Task RemoveAsync(CleanupItemViewModel item)
     {
@@ -182,7 +276,9 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
 
         try
         {
-            var outcome = await (item.Install switch
+            // Deleting an install is synchronous I/O: off the UI thread, so the window (and the
+            // row's progress bar) stays responsive.
+            var outcome = await Task.Run(() => item.Install switch
             {
                 SdkInfo sdk => _sdkUninstaller.UninstallAsync(sdk, _sdkDiscovery.Scan(null)),
                 IdeInfo ide => _ideUninstaller.UninstallAsync(ide),

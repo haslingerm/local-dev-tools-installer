@@ -8,6 +8,12 @@ Download the zip for your platform from the releases page and extract it. On Lin
 `DevToolsManager` keeps its executable bit (a binary downloaded on its own would need
 `chmod +x DevToolsManager` first).
 
+**First start on Linux:** GNOME Files (Ubuntu) and other file managers do not run programs on
+double-click. Right-click `DevToolsManager` → **Run as a Program**, or run `./DevToolsManager` in a
+terminal. From then on it is in the application menu as *Dev Tools Manager* (on Windows also in the
+Start Menu): every start copies the program into the install location (`bin/`) and adds the menu
+entry, so the downloaded file can be deleted.
+
 ![Dev Tools Manager: the Overview page with the navigation sidebar](docs/screenshots/overview.png)
 
 It manages:
@@ -22,6 +28,9 @@ It manages:
 | VS Code extensions | For the managed VS Code **or a VS Code already installed on the system** |
 | Global npm packages | e.g. `@angular/cli`, `typescript`; installed with the managed Node.js |
 | .NET tools | e.g. `dotnet-ef`; from nuget.org, with the managed .NET SDK (or a `dotnet` on PATH) |
+| JetBrains plugins | From the JetBrains Marketplace, for the managed **or a system / Toolbox** IDE |
+| JetBrains database drivers | PostgreSQL, SQLite, MongoDB, Oracle, MySQL, MariaDB, SQL Server, H2 — pre-downloaded for DataGrip and the Database tool window of IntelliJ IDEA, Rider and WebStorm (experimental) |
+| JetBrains license server | `JETBRAINS_LICENSE_SERVER` set for the user (see [below](#jetbrains-license-server)) |
 
 Every download is verified against the vendor's published SHA-256/SHA-512 checksum before it is
 extracted. Each product keeps an *active* version pointer, so updating or switching versions is
@@ -56,6 +65,8 @@ by other means).
   are shown and editable; the API key has its own field, so a scripted setup can prepare
   everything else and users only paste their key.
 - **Cleanup** — remove old versions; active versions are protected (headless: `cleanup`).
+  *Remove everything* removes all that this tool installed and changed, also the active versions
+  (headless: `cleanup --all`), e.g. at the end of an exam.
 
 Every installed IDE has an **Open** button on its page and on the Overview.
 
@@ -76,6 +87,8 @@ vscode
 vscode-extension ms-dotnettools.csdevkit
 vscode-extension ms-dotnettools.csharp
 dotnet-tool dotnet-ef
+jetbrains-plugin rider:izhangzhihao.rainbow.brackets
+db-driver rider:postgresql,sqlite
 
 # Node.js and the pi coding agent with the school's model
 # (each student enters their own API key on the pi page)
@@ -129,6 +142,8 @@ Component options take an optional version; without one, the latest release is u
 | `--pi-provider <id>` | Provider id in pi's `models.json` (default: `custom`) |
 | `--npm-package <name[@version]>` | Global npm package, e.g. `@angular/cli`, `typescript@5` (version, range or dist-tag). Needs Node.js. Repeatable or comma-separated |
 | `--dotnet-tool <id[@version]>` | .NET tool, e.g. `dotnet-ef`, `dotnet-ef@9` (newest 9.x). Repeatable or comma-separated |
+| `--jetbrains-plugin <ide>:<id>[,...]` | JetBrains Marketplace plugin for `rider`, `webstorm`, `intellij` or `datagrip`, by its *Plugin ID* (on its Marketplace page), e.g. `rider:izhangzhihao.rainbow.brackets`. An id without `<ide>:` belongs to the previous IDE |
+| `--db-driver <ide>:<driver>[,...]` | Database drivers for that IDE (experimental): `postgresql`, `sqlite`, `mongodb`, `oracle`, `mysql`, `mariadb`, `sqlserver`, `h2`, e.g. `datagrip:postgresql,sqlite` |
 | `--config <file>` | Read settings from a [setup block](#setup-blocks-class-setup) file; can be combined with other options |
 | `--ignore-system` | Install even if exactly the resolved version is already installed system-wide |
 | `--dry-run` | Resolve versions and show what would happen without changing anything |
@@ -155,6 +170,34 @@ user `PATH`, so they work in every terminal and IDE, and `dotnet ef` finds `dotn
 `npm install -g` typed later lands there as well. A .NET tool needs a matching .NET runtime: e.g.
 `dotnet-ef@9` needs .NET 9 — install the tool version that matches the SDK.
 
+### JetBrains plugins and database drivers
+
+Both go to the IDE installed by this tool, otherwise to a system-wide one (JetBrains Toolbox, a
+package): into the IDE's own settings, so every version keeps its plugins and drivers. They use
+the IDE's own headless commands, which start it without a window for a few seconds — the IDE
+**must be closed** (the step fails otherwise and says so).
+
+- Plugins: `<ide> installPlugins <id>` ([documented by JetBrains](https://www.jetbrains.com/help/idea/install-plugins-from-the-command-line.html));
+  the newest version compatible with the IDE. Unknown ids fail with a hint.
+- Database drivers (**experimental**): the database plugin's `dumpArtifacts` command downloads the
+  drivers (as on *Download missing driver files*) into the IDE's driver cache
+  (`<settings>/jdbc-drivers`), and the tool selects them in `options/databaseDrivers.xml` the way the
+  IDE does after a download. So connecting to e.g. PostgreSQL works offline, without the download
+  prompt. Undocumented by JetBrains and therefore experimental; if the IDE wants a different
+  version, it simply offers the usual download.
+
+### JetBrains license server
+
+Every start of the app and every `setup` run sets the user environment variable
+`JETBRAINS_LICENSE_SERVER=http://ghost.htl-leonding.ac.at:8081` — also when nothing else is
+installed. JetBrains IDEs read it at start ([automatic server discovery](https://www.jetbrains.com/help/license_server/configure_automatic_server_discovery.html))
+and pre-fill the license server address on activation: students only click *Activate*. A license
+server URL the IDE already used takes precedence. Windows: in `HKCU\Environment`, for programs
+started afterwards. Linux: in `~/.config/environment.d/60-dev-tools-manager.conf`, read by the
+desktop session at the next login, and by the IDE launchers of this tool right away.
+`DEVTOOLS_MANAGER_JETBRAINS_LICENSE_SERVER=<url>` overrides the URL, `=none` turns it off.
+`cleanup --all` removes it.
+
 ### Cleanup (e.g. after an exam)
 
 ```text
@@ -165,7 +208,8 @@ DevToolsManager cleanup --all --force      ... and end programs still running fr
 
 `cleanup --all` removes all .NET SDKs, IDEs, Node.js versions, global packages and .NET tools,
 the shortcuts, the `PATH` / `DOTNET_ROOT` entries, the terminal setup (rc-file blocks; on Windows
-the cmd `AutoRun` and PowerShell profile blocks) and its `~/.npmrc` prefix line. Sideload archives
+the cmd `AutoRun` and PowerShell profile blocks), its `~/.npmrc` prefix line, the
+`JETBRAINS_LICENSE_SERVER` variable and the *Dev Tools Manager* menu entry. Sideload archives
 in the install location, IDE settings and pi's model configuration are kept. Without `--force`, it
 stops before deleting anything if a program (an IDE, `node`, ...) is still running from the install
 location. `--dry-run` lists what would be removed.

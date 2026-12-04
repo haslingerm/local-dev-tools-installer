@@ -54,7 +54,7 @@
                                         VerticalAlignment="Center"
                                         IsEnabled="{Binding IsInstalling, Converter={x:Static BoolConverters.Not}}"
                                         IsVisible="{Binding IsInstalled, Converter={x:Static BoolConverters.Not}}"
-                                        Command="{Binding $parent[ItemsControl].((vm:IdeCatalogBrowserViewModel)DataContext).InstallCommand}"
+                                        Command="{Binding $parent[UserControl].((vm:IdeCatalogBrowserViewModel)DataContext).InstallCommand}"
                                         CommandParameter="{Binding}"/>
                             </Grid>
                         </Border>

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
@@ -135,6 +136,8 @@ public static partial class CommandLineParser
         var products = new Dictionary<IdeProduct, VersionRequest>();
         var extensions = new List<ExtensionSource>();
         var packages = new List<PackageRequest>();
+        var jetBrainsPlugins = new List<JetBrainsPluginRequest>();
+        var databaseDrivers = new List<DatabaseDriverRequest>();
         string? vsCodeCli = null;
         string? piBaseUrl = null;
         string? piApiKey = null;
@@ -254,6 +257,56 @@ public static partial class CommandLineParser
 
                     break;
                 }
+                case "--jetbrains-plugin" or "--jetbrains-plugins":
+                {
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError($"{name} needs <ide>:<plugin id>, e.g. rider:izhangzhihao.rainbow.brackets.");
+                    }
+
+                    if (!TryParseIdeItems(value, out var items, out var itemsError))
+                    {
+                        return new CliError($"{name}: {itemsError}");
+                    }
+
+                    foreach (var (product, id) in items)
+                    {
+                        if (!JetBrainsCustomizer.IsValidPluginId(id))
+                        {
+                            return new CliError($"Invalid JetBrains plugin id '{id}' (the Plugin ID from its Marketplace page).");
+                        }
+
+                        jetBrainsPlugins.Add(new JetBrainsPluginRequest(product, id));
+                    }
+
+                    break;
+                }
+                case "--db-driver" or "--db-drivers":
+                {
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError($"{name} needs <ide>:<driver>, e.g. datagrip:postgresql,sqlite.");
+                    }
+
+                    if (!TryParseIdeItems(value, out var items, out var itemsError))
+                    {
+                        return new CliError($"{name}: {itemsError}");
+                    }
+
+                    foreach (var (product, driverName) in items)
+                    {
+                        if (DatabaseDrivers.Find(driverName) is not { } driver)
+                        {
+                            return new CliError($"Unknown database driver '{driverName}'. Known: {DatabaseDrivers.Names}.");
+                        }
+
+                        databaseDrivers.Add(new DatabaseDriverRequest(product, driver));
+                    }
+
+                    break;
+                }
                 case "--vscode-cli":
                 {
                     vsCodeCli = RequiredValue();
@@ -352,6 +405,8 @@ public static partial class CommandLineParser
             PiModel = piModelConfig,
             VsCodeExtensions = extensions,
             Packages = packages,
+            JetBrainsPlugins = jetBrainsPlugins,
+            DatabaseDrivers = databaseDrivers,
             VsCodeCli = vsCodeCli,
             DryRun = dryRun,
             IgnoreSystemInstalls = ignoreSystem,
@@ -400,6 +455,60 @@ public static partial class CommandLineParser
         return force && !all
             ? new CliError("--force only applies to 'cleanup --all'.")
             : new RunCleanup(all, force, dryRun);
+    }
+
+    /// <summary>
+    /// <c>rider:a,b,datagrip:c</c>: a JetBrains IDE (<c>rider</c>, <c>webstorm</c>, <c>intellij</c>,
+    /// <c>datagrip</c>) followed by items; an item without an IDE belongs to the previous one.
+    /// </summary>
+    public static bool TryParseIdeItems(string value, out List<(IdeProduct Product, string Item)> items, out string error)
+    {
+        items = [];
+        error = "";
+        IdeProduct? current = null;
+        foreach (var part in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var item = part;
+            var colon = part.IndexOf(':');
+            if (colon >= 0)
+            {
+                var ide = part[..colon].Trim();
+                current = IdeProductInfo.All
+                    .Where(p => IdeProductInfo.Family(p) == IdeFamily.JetBrains &&
+                                string.Equals(IdeProductInfo.Slug(p), ide, StringComparison.OrdinalIgnoreCase))
+                    .Cast<IdeProduct?>()
+                    .FirstOrDefault();
+                if (current is null)
+                {
+                    error = $"unknown JetBrains IDE '{ide}' (rider, webstorm, intellij or datagrip).";
+                    return false;
+                }
+
+                item = part[(colon + 1)..].Trim();
+            }
+
+            if (current is null)
+            {
+                error = $"'{part}' needs an IDE first, e.g. rider:{part}.";
+                return false;
+            }
+
+            if (item.Length == 0)
+            {
+                error = $"'{part}' names no item.";
+                return false;
+            }
+
+            items.Add((current.Value, item));
+        }
+
+        if (items.Count == 0)
+        {
+            error = "nothing given.";
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary><c>name</c> or <c>name@version</c>; npm scopes (<c>@angular/cli@19</c>) are kept.</summary>

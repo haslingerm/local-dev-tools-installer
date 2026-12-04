@@ -151,8 +151,49 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         PrependToProcessPath(directory);
     }
 
+    /// <summary>
+    /// <c>~/.config/environment.d/60-dev-tools-manager.conf</c>: read by systemd user sessions
+    /// (GNOME, KDE, ...) at login, so programs started from the desktop get the variables too.
+    /// </summary>
+    private string EnvironmentFile => Path.Combine(ConfigHome, "environment.d", "60-dev-tools-manager.conf");
+
+    private string ConfigHome => Environment.GetEnvironmentVariable("XDG_CONFIG_HOME") is { Length: > 0 } x && Path.IsPathRooted(x)
+        ? x
+        : Path.Combine(_home, ".config");
+
+    public async Task SetUserVariableAsync(string name, string? value, CancellationToken ct = default)
+    {
+        var lines = File.Exists(EnvironmentFile)
+            ? (await File.ReadAllLinesAsync(EnvironmentFile, ct))
+                .Where(l => !l.StartsWith(name + "=", StringComparison.Ordinal) && !l.StartsWith('#') && l.Length > 0)
+                .ToList()
+            : [];
+        if (value is not null)
+        {
+            lines.Add($"{name}={value}");
+        }
+
+        if (lines.Count == 0)
+        {
+            TryDeleteFile(EnvironmentFile);
+        }
+        else
+        {
+            var content = "# dev-tools-manager — auto-generated, removed by 'cleanup --all'\n" + string.Join('\n', lines) + "\n";
+            if (!File.Exists(EnvironmentFile) || await File.ReadAllTextAsync(EnvironmentFile, ct) != content)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(EnvironmentFile)!);
+                await AtomicFile.WriteAllTextAsync(EnvironmentFile, content, ct);
+            }
+        }
+
+        Environment.SetEnvironmentVariable(name, value);
+    }
+
     public async Task RemoveEnvironmentAsync(CancellationToken ct = default)
     {
+        TryDeleteFile(EnvironmentFile);
+
         foreach (var rcFile in RcFiles())
         {
             var path = FileSystemLinks.IsLink(rcFile)
@@ -330,6 +371,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var quotedNodeBin = ShellQuote(Path.Combine(
             IdeInstallRoot, IdeProductInfo.Slug(IdeProduct.NodeJs), "active", "bin"));
         var quotedExec = ShellQuote(spec.ExecutablePath);
+        var quotedEnvFile = ShellQuote(EnvironmentFile);
         var wrapperContent = $"""
             #!/bin/sh
             # dev-tools-manager IDE launcher — auto-generated, do not edit.
@@ -341,6 +383,10 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
             node_bin={quotedNodeBin}
             if [ -d "$node_bin" ]; then
                 case ":$PATH:" in *":$node_bin:"*) ;; *) export PATH="$node_bin:$PATH" ;; esac
+            fi
+            envfile={quotedEnvFile}
+            if [ -f "$envfile" ]; then
+                set -a; . "$envfile"; set +a
             fi
             exec {quotedExec} "$@"
             """ + "\n";
@@ -379,6 +425,56 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         {
             // ignore: tool not present, menu refreshes on next session anyway
         }
+    }
+
+    private string SelfDesktopPath => Path.Combine(DesktopAppsDir, "dev-tools-manager.desktop");
+
+    public async Task RegisterSelfAsync(Stream? iconPng, CancellationToken ct = default)
+    {
+        if (LauncherCopy.Ensure(DataDir) is not { } launcher)
+        {
+            return;
+        }
+
+        var icon = Path.Combine(Path.GetDirectoryName(launcher)!, "dev-tools-manager.png");
+        if (iconPng is not null)
+        {
+            await using var file = File.Create(icon);
+            await iconPng.CopyToAsync(file, ct);
+        }
+
+        Directory.CreateDirectory(DesktopAppsDir);
+        var content = $"""
+            [Desktop Entry]
+            Version=1.0
+            Type=Application
+            Name=Dev Tools Manager
+            Comment=Install .NET, Node.js, IDEs and tools for the current user
+            Exec={DesktopExecQuote(launcher)}
+            Icon={DesktopEscape(File.Exists(icon) ? icon : "applications-development")}
+            Terminal=false
+            Categories=Development;
+            StartupNotify=true
+            """ + "\n";
+        if (!File.Exists(SelfDesktopPath) || await File.ReadAllTextAsync(SelfDesktopPath, ct) != content)
+        {
+            await AtomicFile.WriteAllTextAsync(SelfDesktopPath, content, ct);
+            try
+            {
+                await _runner.RunAsync("update-desktop-database", [DesktopAppsDir], 10, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // optional tool
+            }
+        }
+    }
+
+    public Task UnregisterSelfAsync(CancellationToken ct = default)
+    {
+        TryDeleteFile(SelfDesktopPath);
+
+        return Task.CompletedTask;
     }
 
     public Task RemoveShortcutAsync(
