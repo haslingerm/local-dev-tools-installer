@@ -494,7 +494,7 @@ internal static partial class RcFileBlocks
     public static string Remove(string text) => BlockRegex().Replace(text, "");
 
     [GeneratedRegex(
-        @"(?:\r?\n)?(?:\r?\n)?^# >>> dev-tools-manager(?::[\w.-]+)? >>>$.*?^# <<< dev-tools-manager(?::[\w.-]+)? <<<$",
+        @"(?:\r?\n)?(?:\r?\n)?^# >>> dev-tools-manager(?::[\w.-]+)? >>>\r?$.*?^# <<< dev-tools-manager(?::[\w.-]+)? <<<(?=\r?$)",
         RegexOptions.Multiline | RegexOptions.Singleline)]
     private static partial Regex BlockRegex();
 }

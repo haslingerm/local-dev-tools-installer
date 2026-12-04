@@ -40,7 +40,7 @@ public static class AtomicFile
                 CopyUnixMode(path, tmp);
             }
 
-            File.Move(tmp, path, true);
+            ReplaceWithRetry(tmp, path);
         }
         catch
         {
@@ -56,12 +56,34 @@ public static class AtomicFile
         {
             File.WriteAllText(tmp, content);
             CopyUnixMode(path, tmp);
-            File.Move(tmp, path, true);
+            ReplaceWithRetry(tmp, path);
         }
         catch
         {
             TryDelete(tmp);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// On Windows, replacing a file fails with "access denied" / a sharing violation while another
+    /// writer replaces it at the same moment or a reader has it open (e.g. two pages fetching the
+    /// same catalog). Such conflicts last milliseconds, so retry briefly.
+    /// </summary>
+    private static void ReplaceWithRetry(string tmp, string path)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Move(tmp, path, true);
+                return;
+            }
+            catch (Exception ex) when (OperatingSystem.IsWindows() && attempt < 20 &&
+                                       ex is UnauthorizedAccessException or IOException)
+            {
+                Thread.Sleep(10 * attempt);
+            }
         }
     }
 

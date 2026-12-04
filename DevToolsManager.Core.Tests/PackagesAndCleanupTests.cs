@@ -36,10 +36,14 @@ public sealed class PackagesAndCleanupTests
 
             """;
 
-        var cleaned = RcFileBlocks.Remove(text);
+        // Both line endings (the test source itself is checked out with CRLF on Windows).
+        foreach (var variant in new[] { text.ReplaceLineEndings("\n"), text.ReplaceLineEndings("\r\n") })
+        {
+            var cleaned = RcFileBlocks.Remove(variant);
 
-        Assert.DoesNotContain("dev-tools-manager", cleaned, StringComparison.Ordinal);
-        Assert.Contains("export EDITOR=vim", cleaned, StringComparison.Ordinal);
-        Assert.Contains("alias ll='ls -l'", cleaned, StringComparison.Ordinal);
+            Assert.DoesNotContain("dev-tools-manager", cleaned, StringComparison.Ordinal);
+            Assert.Contains("export EDITOR=vim", cleaned, StringComparison.Ordinal);
+            Assert.Contains("alias ll='ls -l'", cleaned, StringComparison.Ordinal);
+        }
     }
 }
