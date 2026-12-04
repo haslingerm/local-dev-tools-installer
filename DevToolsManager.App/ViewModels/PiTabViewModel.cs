@@ -46,6 +46,7 @@ public sealed class PiTabViewModel : ProductTabViewModel
         }
 
         InstalledVersion = _pi.InstalledVersion();
+        InstalledLocation = InstalledVersion is null ? "" : _pi.BinDir;
         LatestVersion = await Task.Run(() => _pi.ResolveVersionAsync("latest", ct), ct);
         Status = InstalledVersion switch
         {
@@ -55,10 +56,11 @@ public sealed class PiTabViewModel : ProductTabViewModel
         };
     }
 
-    protected override Task PerformInstallAsync(IProgress<InstallProgress> progress, CancellationToken ct)
+    protected override async Task PerformInstallAsync(IProgress<InstallProgress> progress, CancellationToken ct)
     {
         progress.Report(new InstallProgress(0, null, InstallPhase.Extracting, $"npm install {PiAgentManager.PackageName}…"));
 
-        return Task.Run(() => _pi.InstallAsync(LatestVersion!, ct), ct);
+        await Task.Run(() => _pi.InstallAsync(LatestVersion!, ct), ct);
+        InstalledLocation = _pi.BinDir;
     }
 }

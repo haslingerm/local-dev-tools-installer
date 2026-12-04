@@ -17,7 +17,7 @@ public class ViewLocator : IDataTemplate
         HomeTabViewModel => new HomeTabView(),
         OverviewTabViewModel => new OverviewTabView(),
         ClassSetupViewModel => new ClassSetupView(),
-        // .NET, Node.js, pi, Rider, WebStorm and VS Code share one page layout.
+        // .NET, Node.js, pi, the JetBrains IDEs and VS Code share one page layout.
         ProductTabViewModel => new ProductTabView(),
         CleanupTabViewModel => new CleanupTabView(),
         CatalogPageViewModel => new CatalogPageView(),

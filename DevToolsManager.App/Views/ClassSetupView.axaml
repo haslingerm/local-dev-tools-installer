@@ -38,8 +38,12 @@
 node [lts|24|24.11.0]              Node.js incl. npm
 rider [latest|2026|2026.1.1]       JetBrains Rider
 webstorm [latest|&lt;version&gt;]       JetBrains WebStorm
+intellij [latest|&lt;version&gt;]       IntelliJ IDEA
+datagrip [latest|&lt;version&gt;]       JetBrains DataGrip
 vscode [latest|&lt;version&gt;]         Visual Studio Code
 vscode-extension &lt;publisher.name[@version]&gt;   repeat for more extensions
+dotnet-tool &lt;id[@version]&gt;        .NET tool, e.g. dotnet-ef (repeat for more)
+npm-package &lt;name[@version]&gt;      global npm package, e.g. @angular/cli (needs node)
 pi [latest|&lt;version&gt;]             pi coding agent (needs node)
 pi-base-url &lt;url&gt;                 OpenAI-compatible API for pi
 pi-model &lt;name&gt;                   model name (default model of pi)

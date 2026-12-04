@@ -17,7 +17,7 @@ using DevToolsManager.Core.VsCode;
 namespace DevToolsManager.App.ViewModels;
 
 /// <summary>
-/// Common shape for the tabs of products installed below <c>ides/</c> — Rider, WebStorm,
+/// Common shape for the tabs of products installed below <c>ides/</c> — Rider, WebStorm, IntelliJ IDEA, DataGrip,
 /// VS Code and Node.js. Concrete subclasses only supply <see cref="Product"/>.
 /// </summary>
 public abstract class IdeTabViewModel : ProductTabViewModel
@@ -88,11 +88,13 @@ public abstract class IdeTabViewModel : ProductTabViewModel
         if (current is null)
         {
             InstalledVersion = null;
+            InstalledLocation = "";
             Status = ProductInstallStatus.NotInstalled;
         }
         else
         {
             InstalledVersion = current.Version;
+            InstalledLocation = current.InstallPath;
             Status = string.Equals(current.Version, _latestRelease.Version, StringComparison.OrdinalIgnoreCase)
                 ? ProductInstallStatus.UpToDate
                 : ProductInstallStatus.NeedsUpdate;
@@ -105,25 +107,10 @@ public abstract class IdeTabViewModel : ProductTabViewModel
         {
             throw new InvalidOperationException("Latest release not loaded.");
         }
-        await _installer.InstallAsync(_latestRelease, progress, ct);
+        InstalledLocation = await _installer.InstallAsync(_latestRelease, progress, ct);
     }
 
-    protected override async Task LaunchInstalledAsync()
-    {
-        var slug = IdeProductInfo.Slug(Product);
-        var activeLauncher = Path.Combine(
-            _platform.IdeInstallRoot,
-            slug,
-            "active",
-            IdeProductInfo.LauncherForCurrentOs(Product));
-
-        if (!File.Exists(activeLauncher))
-        {
-            throw new FileNotFoundException($"Launcher not found: {activeLauncher}");
-        }
-
-        await _platform.LaunchIdeAsync(slug, activeLauncher);
-    }
+    protected override Task LaunchInstalledAsync() => _installer.LaunchAsync(Product);
 
     protected override async Task OnAllVersionsExpandedAsync()
     {
@@ -158,6 +145,32 @@ public sealed class WebStormTabViewModel(
     : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
 {
     protected override IdeProduct Product => IdeProduct.WebStorm;
+}
+
+public sealed class IntelliJTabViewModel(
+    IdeCatalog catalog,
+    IdeInstaller installer,
+    IdeDiscovery discovery,
+    IdeSideloadScanner sideloadScanner,
+    IPlatformIntegration platform,
+    StateManager stateManager,
+    SystemToolDetector systemTools)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
+{
+    protected override IdeProduct Product => IdeProduct.IntelliJ;
+}
+
+public sealed class DataGripTabViewModel(
+    IdeCatalog catalog,
+    IdeInstaller installer,
+    IdeDiscovery discovery,
+    IdeSideloadScanner sideloadScanner,
+    IPlatformIntegration platform,
+    StateManager stateManager,
+    SystemToolDetector systemTools)
+    : IdeTabViewModel(catalog, installer, discovery, sideloadScanner, platform, stateManager, systemTools)
+{
+    protected override IdeProduct Product => IdeProduct.DataGrip;
 }
 
 public sealed class NodeTabViewModel(

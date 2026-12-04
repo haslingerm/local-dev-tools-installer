@@ -22,7 +22,12 @@ internal sealed class Program
             {
                 return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
             }
-            case ShowHelp or ShowVersion or ShowStatus or RunSetup or CliError:
+            case RunLaunch:
+            {
+                // Started from a Start Menu shortcut: no console window, nothing to print.
+                return HeadlessHost.RunAsync(command, Console.Out, Console.Error).GetAwaiter().GetResult();
+            }
+            case ShowHelp or ShowVersion or ShowStatus or RunSetup or RunCleanup or CliError:
             {
                 ConsoleAttach.EnsureConsole();
                 return HeadlessHost.RunAsync(command, Console.Out, Console.Error).GetAwaiter().GetResult();

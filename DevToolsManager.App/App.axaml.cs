@@ -62,6 +62,8 @@ public partial class App : Application
         sc.AddTransient<PiTabViewModel>();
         sc.AddTransient<RiderTabViewModel>();
         sc.AddTransient<WebStormTabViewModel>();
+        sc.AddTransient<IntelliJTabViewModel>();
+        sc.AddTransient<DataGripTabViewModel>();
         sc.AddTransient<VsCodeTabViewModel>();
         sc.AddTransient<CleanupTabViewModel>();
         sc.AddTransient<MainWindowViewModel>();

@@ -109,18 +109,43 @@ public sealed class IdeInstaller
     }
 
     /// <summary>
-    /// Idempotently puts a PATH tool's active directory on the user's PATH (no-op for products
-    /// reached through shortcuts). Also used to repair a removed PATH entry on re-runs.
+    /// Idempotently repairs the integration of the active version: the PATH entry of a PATH tool
+    /// (Node.js) or the shortcut of an IDE — e.g. after the user removed it, or to move shortcuts
+    /// made by an older version to the current launcher.
     /// </summary>
     public async Task EnsurePathEntryAsync(IdeProduct product, CancellationToken ct = default)
     {
+        var slug = IdeProductInfo.Slug(product);
+        var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
         if (IdeProductInfo.PathEntryForCurrentOs(product) is { } pathEntry)
         {
-            var slug = IdeProductInfo.Slug(product);
-            var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
             await _platform.EnsureUserPathEntryAsync(
                 slug, Path.TrimEndingDirectorySeparator(Path.Combine(activeRoot, pathEntry)), ct);
         }
+
+        if (IdeProductInfo.HasShortcut(product) &&
+            File.Exists(Path.Combine(activeRoot, IdeProductInfo.LauncherForCurrentOs(product))))
+        {
+            await _platform.CreateOrUpdateShortcutAsync(BuildShortcutSpec(product, activeRoot), ct);
+        }
+    }
+
+    /// <summary>Starts the active version of an IDE / editor (through the platform's launcher, which sets the environment).</summary>
+    public async Task LaunchAsync(IdeProduct product, CancellationToken ct = default)
+    {
+        if (!IdeProductInfo.HasShortcut(product))
+        {
+            throw new InvalidOperationException($"{IdeProductInfo.DisplayName(product)} cannot be opened.");
+        }
+
+        var slug = IdeProductInfo.Slug(product);
+        var launcher = Path.Combine(_platform.IdeInstallRoot, slug, "active", IdeProductInfo.LauncherForCurrentOs(product));
+        if (!File.Exists(launcher))
+        {
+            throw new FileNotFoundException($"Launcher not found: {launcher}");
+        }
+
+        await _platform.LaunchIdeAsync(slug, launcher, ct);
     }
 
     /// <summary>
@@ -151,14 +176,8 @@ public sealed class IdeInstaller
         // user-facing shortcut points at active/...
         await _platform.CreateOrUpdateIdeLinkAsync(slug, ideRoot, ct);
 
-        var activeRoot = Path.Combine(_platform.IdeInstallRoot, slug, "active");
-        if (IdeProductInfo.HasShortcut(product))
-        {
-            await _platform.CreateOrUpdateShortcutAsync(BuildShortcutSpec(product, activeRoot), ct);
-        }
-
-        // PATH tools (Node.js) are reached through a version-stable PATH entry below the
-        // active link, so switching versions never touches the environment again.
+        // Shortcut (IDEs) or version-stable PATH entry below the active link (Node.js), so
+        // switching versions never touches the environment again.
         await EnsurePathEntryAsync(product, ct);
 
         _stateManager.Update(s => s.ActiveIdes[IdeProductInfo.Code(product)] = version);

@@ -5,6 +5,7 @@ using DevToolsManager.Core.Catalog.Node;
 using DevToolsManager.Core.Catalog.VsCode;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
@@ -65,12 +66,15 @@ public static class ServiceRegistration
         sc.AddSingleton<SdkUninstaller>();
         sc.AddSingleton<IdeUninstaller>();
         sc.AddSingleton<VsCodeExtensionManager>();
+        sc.AddSingleton<NpmGlobalPackages>();
+        sc.AddSingleton<DotnetToolPackages>();
         sc.AddSingleton<PiAgentManager>();
         sc.AddSingleton<SetupHistory>();
         sc.AddSingleton<SetupRunner>();
         sc.AddSingleton(_ => SystemSearchPaths.FromEnvironment());
         sc.AddSingleton<SystemToolDetector>();
         sc.AddSingleton<InventoryService>();
+        sc.AddSingleton<CleanupService>();
 
         return sc;
     }

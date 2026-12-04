@@ -10,6 +10,8 @@ public enum IdeProduct
 {
     Rider,
     WebStorm,
+    IntelliJ,
+    DataGrip,
     VsCode,
     NodeJs,
 }
@@ -31,7 +33,7 @@ public static class IdeProductInfo
 {
     public static IdeFamily Family(IdeProduct p) => p switch
     {
-        IdeProduct.Rider or IdeProduct.WebStorm => IdeFamily.JetBrains,
+        IdeProduct.Rider or IdeProduct.WebStorm or IdeProduct.IntelliJ or IdeProduct.DataGrip => IdeFamily.JetBrains,
         IdeProduct.VsCode => IdeFamily.VsCode,
         IdeProduct.NodeJs => IdeFamily.NodeJs,
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -45,9 +47,22 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => "RD",
         IdeProduct.WebStorm => "WS",
+        IdeProduct.IntelliJ => "IIU",
+        IdeProduct.DataGrip => "DG",
         IdeProduct.VsCode => "VSC",
         IdeProduct.NodeJs => "NODE",
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
+    };
+
+    /// <summary>
+    /// The <c>productCode</c>s in an installed JetBrains IDE's <c>product-info.json</c> (they differ
+    /// from the catalog code for IntelliJ IDEA, whose former Community Edition counts too).
+    /// </summary>
+    public static IReadOnlyList<string> InstalledProductCodes(IdeProduct p) => p switch
+    {
+        IdeProduct.IntelliJ => ["IU", "IC"],
+        IdeProduct.DataGrip => ["DB"],
+        _ => [Code(p)],
     };
 
     /// <summary>Lowercase identifier used in filesystem layout: <c>ides/&lt;slug&gt;/...</c>.</summary>
@@ -55,6 +70,8 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => "rider",
         IdeProduct.WebStorm => "webstorm",
+        IdeProduct.IntelliJ => "intellij",
+        IdeProduct.DataGrip => "datagrip",
         IdeProduct.VsCode => "vscode",
         IdeProduct.NodeJs => "node",
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -65,6 +82,8 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => "JetBrains Rider",
         IdeProduct.WebStorm => "JetBrains WebStorm",
+        IdeProduct.IntelliJ => "IntelliJ IDEA",
+        IdeProduct.DataGrip => "JetBrains DataGrip",
         IdeProduct.VsCode => "Visual Studio Code",
         IdeProduct.NodeJs => "Node.js",
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -75,6 +94,8 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => "The cross-platform .NET IDE",
         IdeProduct.WebStorm => "The smart JavaScript IDE",
+        IdeProduct.IntelliJ => "The IDE for Java and Kotlin",
+        IdeProduct.DataGrip => "The IDE for databases and SQL",
         IdeProduct.VsCode => "Lightweight code editor with extensions",
         IdeProduct.NodeJs => "JavaScript runtime with npm, npx and corepack",
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -85,6 +106,8 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => "jetbrains-rider",
         IdeProduct.WebStorm => "jetbrains-webstorm",
+        IdeProduct.IntelliJ => "jetbrains-idea",
+        IdeProduct.DataGrip => "jetbrains-datagrip",
         IdeProduct.VsCode => "Code",
         IdeProduct.NodeJs => "",
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -121,6 +144,8 @@ public static class IdeProductInfo
     {
         IdeProduct.Rider => ["rider64", "rider"],
         IdeProduct.WebStorm => ["webstorm64", "webstorm"],
+        IdeProduct.IntelliJ => ["idea64", "idea"],
+        IdeProduct.DataGrip => ["datagrip64", "datagrip"],
         IdeProduct.VsCode => ["Code", "code"],
         IdeProduct.NodeJs => ["node"],
         _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -135,6 +160,8 @@ public static class IdeProductInfo
             {
                 IdeProduct.Rider => "bin/rider64.exe",
                 IdeProduct.WebStorm => "bin/webstorm64.exe",
+                IdeProduct.IntelliJ => "bin/idea64.exe",
+                IdeProduct.DataGrip => "bin/datagrip64.exe",
                 IdeProduct.VsCode => "Code.exe",
                 IdeProduct.NodeJs => "node.exe",
                 _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -144,6 +171,8 @@ public static class IdeProductInfo
         {
             IdeProduct.Rider => "bin/rider.sh",
             IdeProduct.WebStorm => "bin/webstorm.sh",
+            IdeProduct.IntelliJ => "bin/idea.sh",
+            IdeProduct.DataGrip => "bin/datagrip.sh",
             IdeProduct.VsCode => "code",
             IdeProduct.NodeJs => "bin/node",
             _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),
@@ -164,6 +193,8 @@ public static class IdeProductInfo
         {
             IdeProduct.Rider => "bin/rider.png",
             IdeProduct.WebStorm => "bin/webstorm.png",
+            IdeProduct.IntelliJ => "bin/idea.png",
+            IdeProduct.DataGrip => "bin/datagrip.png",
             IdeProduct.VsCode => "resources/app/resources/linux/code.png",
             IdeProduct.NodeJs => "",
             _ => throw new ArgumentOutOfRangeException(nameof(p), p, null),

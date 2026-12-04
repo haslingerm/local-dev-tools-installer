@@ -5,6 +5,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using DevToolsManager.Cli;
+using DevToolsManager.Core.Install;
+using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.VsCode;
 
@@ -12,6 +16,11 @@ namespace DevToolsManager.App.ViewModels;
 
 public sealed record ComponentRow(string Name, string Active, string Others, string Location, string Note, string System)
 {
+    /// <summary>Opens the installed IDE / editor; <c>null</c> when there is nothing to open.</summary>
+    public IAsyncRelayCommand? OpenCommand { get; init; }
+
+    public bool CanOpen => OpenCommand is not null;
+
     public bool HasNote => Note.Length > 0;
     public bool HasOthers => Others.Length > 0;
     public bool HasSystem => System.Length > 0;
@@ -31,6 +40,8 @@ public sealed partial class OverviewTabViewModel : ViewModelBase
     private readonly InventoryService _inventory;
     private readonly SetupHistory _history;
     private readonly VsCodeExtensionManager _extensions;
+    private readonly IPlatformIntegration _platform;
+    private readonly IdeInstaller _ideInstaller;
 
     [ObservableProperty]
     private ObservableCollection<ComponentRow> _components = [];
@@ -47,14 +58,24 @@ public sealed partial class OverviewTabViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isLoading;
 
-    public OverviewTabViewModel(InventoryService inventory, SetupHistory history, VsCodeExtensionManager extensions)
+    public OverviewTabViewModel(
+        InventoryService inventory,
+        SetupHistory history,
+        VsCodeExtensionManager extensions,
+        IPlatformIntegration platform,
+        IdeInstaller ideInstaller)
     {
+        _ideInstaller = ideInstaller;
+        _platform = platform;
         _inventory = inventory;
         _history = history;
         _extensions = extensions;
     }
 
     public bool HasRuns => Runs.Count > 0;
+
+    /// <summary>Where this tool installs everything (and why, if it is not the default location).</summary>
+    public string DataDirText => HeadlessHost.DescribeDataDir(_platform);
 
     /// <summary>Navigates to the instructions page; set by the main window.</summary>
     public Action? ShowInstructions { get; set; }
@@ -75,7 +96,12 @@ public sealed partial class OverviewTabViewModel : ViewModelBase
                 string.Join(", ", c.InstalledVersions.Where(v => v != c.ActiveVersion)),
                 c.ActiveVersion is null && c.InstalledVersions.Count == 0 ? "" : c.Location,
                 c.Note,
-                string.Join(Environment.NewLine, c.SystemInstalls.Select(i => $"{i.DisplayVersion}  —  {i.Location}")))));
+                string.Join(Environment.NewLine, c.SystemInstalls.Select(i => $"{i.DisplayVersion}  —  {i.Location}")))
+            {
+                OpenCommand = c is { Product: { } product, ActiveVersion: not null } && IdeProductInfo.HasShortcut(product)
+                    ? new AsyncRelayCommand(() => OpenAsync(product))
+                    : null,
+            }));
 
             Runs = new ObservableCollection<SetupRunRow>(_history.Load().Take(5).Select(ToRow));
             OnPropertyChanged(nameof(HasRuns));
@@ -85,6 +111,22 @@ public sealed partial class OverviewTabViewModel : ViewModelBase
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    [ObservableProperty]
+    private string _openError = "";
+
+    private async Task OpenAsync(IdeProduct product)
+    {
+        OpenError = "";
+        try
+        {
+            await _ideInstaller.LaunchAsync(product);
+        }
+        catch (Exception ex)
+        {
+            OpenError = $"Could not open {IdeProductInfo.DisplayName(product)}: {ex.Message}";
         }
     }
 

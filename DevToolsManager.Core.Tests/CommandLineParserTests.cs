@@ -1,5 +1,6 @@
 using DevToolsManager.Cli;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.Tests.TestSupport;
 using DevToolsManager.Core.VsCode;
@@ -101,7 +102,7 @@ public sealed class CommandLineParserTests
         var commandLine = command switch
         {
             RunSetup setup => setup.RedactedCommandLine,
-            RunGui or ShowHelp or ShowVersion or ShowStatus or CliError => "",
+            RunGui or ShowHelp or ShowVersion or ShowStatus or RunCleanup or RunLaunch or CliError => "",
         };
         Assert.DoesNotContain("sk-secret", commandLine);
     }
@@ -221,6 +222,56 @@ public sealed class CommandLineParserTests
     public void ConfigFile_MissingFileIsAUsageError() =>
         AssertError(CommandLineParser.Parse(["setup", "--config", "/nonexistent/class.txt"]), "Cannot read config file");
 
+    [Fact]
+    public void Setup_ParsesNpmPackagesAndDotnetTools()
+    {
+        var request = AssertSetup(CommandLineParser.Parse(
+            ["setup", "--npm-package", "@angular/cli@19,typescript", "--dotnet-tool", "dotnet-ef@9", "--dotnet-tool=dotnet-outdated-tool"]));
+
+        Assert.Equal(
+            ["@angular/cli@19", "typescript", "dotnet-ef@9", "dotnet-outdated-tool"],
+            request.Packages.Select(p => p.ToString()));
+        Assert.Equal(
+            [PackageKind.Npm, PackageKind.Npm, PackageKind.DotnetTool, PackageKind.DotnetTool],
+            request.Packages.Select(p => p.Kind));
+    }
+
+    [Theory]
+    [InlineData("--npm-package", "Angular", "Invalid npm package name")]
+    [InlineData("--npm-package", "typescript@5 ;rm", "Invalid version")]
+    [InlineData("--dotnet-tool", "-evil", "Invalid .NET tool id")]
+    [InlineData("--dotnet-tool", "dotnet-ef@next", "Invalid version")]
+    public void Setup_RejectsInvalidPackages(string option, string value, string expected) =>
+        AssertError(CommandLineParser.Parse(["setup", option, value]), expected);
+
+    [Fact]
+    public void Config_AcceptsPackagesAndNewIdes()
+    {
+        var request = AssertSetup(CommandLineParser.ParseConfig("intellij\ndatagrip 2026.3\nnpm-package @angular/cli\ndotnet-tool dotnet-ef"));
+
+        Assert.True(request.Products.ContainsKey(IdeProduct.IntelliJ));
+        Assert.Equal("2026.3", Specific(request.Products[IdeProduct.DataGrip]));
+        Assert.Equal(2, request.Packages.Count);
+    }
+
+    [Theory]
+    [InlineData(new[] { "cleanup" }, false, false, false)]
+    [InlineData(new[] { "cleanup", "--all", "--force" }, true, true, false)]
+    [InlineData(new[] { "cleanup", "--all", "--dry-run" }, true, false, true)]
+    public void Cleanup_ParsesOptions(string[] args, bool all, bool force, bool dryRun) =>
+        Assert.Equal(new RunCleanup(all, force, dryRun), CommandLineParser.Parse(args));
+
+    [Fact]
+    public void Launch_AcceptsIdesOnly()
+    {
+        Assert.Equal(new RunLaunch(IdeProduct.IntelliJ), CommandLineParser.Parse(["launch", "IntelliJ"]));
+        AssertError(CommandLineParser.Parse(["launch", "node"]), "Usage: launch <");
+    }
+
+    [Fact]
+    public void Cleanup_RejectsForceWithoutAll() =>
+        AssertError(CommandLineParser.Parse(["cleanup", "--force"]), "--force only applies");
+
     private static void AssertKind<T>(CliCommand command)
     {
         var actual = command switch
@@ -230,6 +281,8 @@ public sealed class CommandLineParserTests
             ShowVersion => typeof(ShowVersion),
             ShowStatus => typeof(ShowStatus),
             RunSetup => typeof(RunSetup),
+            RunCleanup => typeof(RunCleanup),
+            RunLaunch => typeof(RunLaunch),
             CliError => typeof(CliError),
         };
         Assert.Equal(typeof(T), actual);
@@ -240,7 +293,7 @@ public sealed class CommandLineParserTests
         var message = command switch
         {
             CliError error => error.Message,
-            RunGui or ShowHelp or ShowVersion or ShowStatus or RunSetup => null,
+            RunGui or ShowHelp or ShowVersion or ShowStatus or RunSetup or RunCleanup or RunLaunch => null,
         };
         Assert.NotNull(message);
         Assert.Contains(expectedFragment, message);
@@ -249,7 +302,7 @@ public sealed class CommandLineParserTests
     private static string CommandLineOf(CliCommand command) => command switch
     {
         RunSetup setup => setup.RedactedCommandLine,
-        RunGui or ShowHelp or ShowVersion or ShowStatus or CliError => throw new Xunit.Sdk.XunitException("Not a setup command."),
+        RunGui or ShowHelp or ShowVersion or ShowStatus or RunCleanup or RunLaunch or CliError => throw new Xunit.Sdk.XunitException("Not a setup command."),
     };
 
     private static SetupRequest AssertSetup(CliCommand command)
@@ -258,7 +311,7 @@ public sealed class CommandLineParserTests
         {
             RunSetup setup => setup.Request,
             CliError error => throw new Xunit.Sdk.XunitException($"Unexpected error: {error.Message}"),
-            RunGui or ShowHelp or ShowVersion or ShowStatus => null,
+            RunGui or ShowHelp or ShowVersion or ShowStatus or RunCleanup or RunLaunch => null,
         };
 
         return Assert.IsType<SetupRequest>(request);

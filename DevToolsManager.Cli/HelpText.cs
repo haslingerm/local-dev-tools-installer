@@ -3,12 +3,22 @@ namespace DevToolsManager.Cli;
 public static class HelpText
 {
     public const string Usage = """
-        Dev Tools Manager — installs developer tools into your user profile (no admin rights).
+        Dev Tools Manager — installs developer tools for the current user (no admin rights).
 
         Usage:
           DevToolsManager                      Open the desktop UI.
           DevToolsManager setup [options]      Install / activate tools without UI (scriptable).
           DevToolsManager status               Show what is installed and active.
+          DevToolsManager cleanup [--dry-run]  Remove inactive versions (like the Cleanup page).
+          DevToolsManager cleanup --all [--force] [--dry-run]
+                                               Remove everything this tool installed and changed (all
+                                               versions, packages, shortcuts, PATH and terminal setup),
+                                               e.g. after an exam. --force ends programs still running
+                                               from the install location. IDE settings and pi's model
+                                               configuration are kept.
+          DevToolsManager launch <ide>         Start an IDE (rider, webstorm, intellij, datagrip, vscode) with
+                                               the managed .NET / Node.js first on PATH (the Start Menu
+                                               shortcuts on Windows use this).
           DevToolsManager --help | --version
 
         Setup options (each component option takes an optional version; default: latest):
@@ -17,6 +27,8 @@ public static class HelpText
           --rider [latest|2026|2026.1.1]       JetBrains Rider. An exact version wins; otherwise a prefix
                                                such as 2026 picks the newest 2026.x release.
           --webstorm [latest|<version>]        JetBrains WebStorm.
+          --intellij [latest|<version>]        IntelliJ IDEA.
+          --datagrip [latest|<version>]        JetBrains DataGrip.
           --vscode [latest|<version>]          Visual Studio Code (user-local archive build).
           --vscode-extension <ext>             VS Code extension to install; repeatable or comma-separated.
                                                <ext> = publisher.name, publisher.name@1.2.3 or a .vsix path
@@ -30,6 +42,11 @@ public static class HelpText
           --pi-api-key-env <VAR>               enter it in the UI (pi page). Prefer --pi-api-key-env to keep
                                                the key out of the process list and shell history.
           --pi-provider <id>                   Provider id in pi's models.json (default: custom).
+          --npm-package <name[@version]>       Global npm package (e.g. @angular/cli, typescript@5); needs
+                                               Node.js (--node). Repeatable or comma-separated.
+          --dotnet-tool <id[@version]>         .NET tool from nuget.org (e.g. dotnet-ef, dotnet-ef@9); uses the
+                                               managed .NET SDK, else a dotnet on PATH. Repeatable.
+                                               Both are installed below the install location and put on PATH.
           --config <file>                      Read settings from a setup config file (see below).
           --ignore-system                      Install even if exactly that version is already installed
                                                system-wide (by default such a step is skipped).
@@ -48,6 +65,8 @@ public static class HelpText
             rider
             vscode
             vscode-extension ms-dotnettools.csdevkit
+            dotnet-tool dotnet-ef
+            npm-package @angular/cli
 
         Example:
           DevToolsManager setup --dotnet 11 --rider --vscode \

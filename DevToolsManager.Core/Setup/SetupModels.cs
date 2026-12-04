@@ -1,4 +1,5 @@
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.VsCode;
 
@@ -16,6 +17,16 @@ public sealed record SpecificVersion(string Version);
 
 public union VersionRequest(LatestVersion, SpecificVersion);
 
+/// <summary>A global npm package or .NET tool to install: <c>@angular/cli</c>, <c>dotnet-ef@9</c>.</summary>
+public sealed record PackageRequest(PackageKind Kind, string Id, VersionRequest Version)
+{
+    public override string ToString() => Version switch
+    {
+        LatestVersion => Id,
+        SpecificVersion specific => $"{Id}@{specific.Version}",
+    };
+}
+
 /// <summary>Everything a headless <c>setup</c> run should ensure.</summary>
 public sealed record SetupRequest
 {
@@ -31,6 +42,9 @@ public sealed record SetupRequest
 
     public IReadOnlyList<ExtensionSource> VsCodeExtensions { get; init; } = [];
 
+    /// <summary>Global npm packages and .NET tools, in the order given.</summary>
+    public IReadOnlyList<PackageRequest> Packages { get; init; } = [];
+
     /// <summary>Explicit VS Code CLI for extension installs (otherwise: managed, then system).</summary>
     public string? VsCodeCli { get; init; }
 
@@ -44,7 +58,8 @@ public sealed record SetupRequest
     public bool IgnoreSystemInstalls { get; init; }
 
     public bool IsEmpty =>
-        !Dotnet.HasValue && Products.Count == 0 && !Pi.HasValue && PiModel is null && VsCodeExtensions.Count == 0;
+        !Dotnet.HasValue && Products.Count == 0 && !Pi.HasValue && PiModel is null && VsCodeExtensions.Count == 0 &&
+        Packages.Count == 0;
 }
 
 public sealed record StepSucceeded(string Step, string Detail);

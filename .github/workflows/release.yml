@@ -65,6 +65,18 @@ jobs:
             --no-restore \
             -warnaserror:IL2026,IL2104,IL3050
 
+      # Zipped: smaller downloads, and the archive keeps the Linux binary's executable bit
+      # (browsers drop it on a plain file download; unzip and desktop archive tools restore it).
+      - name: Package
+        run: |
+          VERSION="${{ steps.ver.outputs.value }}"
+          mkdir -p dist
+          chmod +x publish/linux-x64/DevToolsManager
+          (cd publish/linux-x64 && zip -9 "../../dist/DevToolsManager-$VERSION-linux-x64.zip" DevToolsManager)
+          (cd publish/win-x64 && zip -9 "../../dist/DevToolsManager-$VERSION-win-x64.zip" DevToolsManager.exe)
+          # The executable bit must survive the round trip.
+          unzip -Z "dist/DevToolsManager-$VERSION-linux-x64.zip" DevToolsManager | grep -q '^-rwx'
+
       - name: Check binaries
         run: |
           ./publish/linux-x64/DevToolsManager --version
@@ -73,7 +85,7 @@ jobs:
             echo ""
             echo "| File | Size |"
             echo "|---|---|"
-            for f in publish/linux-x64/DevToolsManager publish/win-x64/DevToolsManager.exe; do
+            for f in publish/linux-x64/DevToolsManager publish/win-x64/DevToolsManager.exe dist/*.zip; do
               echo "| \`$f\` | $(numfmt --to=iec --suffix=B "$(stat -c %s "$f")") |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
@@ -86,5 +98,5 @@ jobs:
           make_latest: true
           fail_on_unmatched_files: true
           files: |
-            publish/linux-x64/DevToolsManager
-            publish/win-x64/DevToolsManager.exe
+            dist/DevToolsManager-${{ steps.ver.outputs.value }}-linux-x64.zip
+            dist/DevToolsManager-${{ steps.ver.outputs.value }}-win-x64.zip

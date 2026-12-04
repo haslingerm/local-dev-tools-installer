@@ -110,11 +110,13 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
         if (installed is null)
         {
             InstalledVersion = null;
+            InstalledLocation = "";
             Status = ProductInstallStatus.NotInstalled;
         }
         else
         {
             InstalledVersion = installed.Version;
+            InstalledLocation = installed.InstallPath;
             Status = string.Equals(installed.Version, _latestRelease.Version, StringComparison.OrdinalIgnoreCase)
                 ? ProductInstallStatus.UpToDate
                 : ProductInstallStatus.NeedsUpdate;
@@ -140,6 +142,7 @@ public sealed class DotnetTabViewModel : ProductTabViewModel
         if (installed is not null)
         {
             await _switcher.SwitchDefaultAsync(installed, ct);
+            InstalledLocation = installed.InstallPath;
         }
     }
 }

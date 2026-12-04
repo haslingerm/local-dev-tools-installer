@@ -6,7 +6,7 @@
         mc:Ignorable="d" d:DesignWidth="1040" d:DesignHeight="700"
         x:Class="DevToolsManager.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="Dev Tools Manager"
+        Title="{Binding WindowTitle}"
         Icon="/Assets/app-icon.png"
         Width="1040" Height="720"
         MinWidth="760" MinHeight="480">
@@ -23,8 +23,12 @@
                     <TextBlock Text="Dev Tools Manager" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                 </StackPanel>
 
-                <TextBlock DockPanel.Dock="Bottom" Text="{Binding AppVersion}" FontSize="11" Margin="16,8,16,12"
-                           Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                <Border DockPanel.Dock="Bottom"
+                        BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}"
+                        BorderThickness="0,1,0,0" Padding="16,8,16,10">
+                    <SelectableTextBlock Text="{Binding AppVersion}" FontSize="12"
+                                         Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
+                </Border>
 
                 <ListBox ItemsSource="{Binding NavItems}"
                          SelectedItem="{Binding SelectedNavItem}"

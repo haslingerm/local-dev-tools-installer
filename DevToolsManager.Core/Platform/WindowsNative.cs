@@ -60,7 +60,7 @@ internal static partial class WindowsNative
 
     /// <summary>Writes a <c>.lnk</c> shortcut via the shell's <c>IShellLinkW</c> (no admin rights needed).</summary>
     public static void CreateShortcut(
-        string lnkPath, string targetPath, string workingDirectory, string description, string iconPath)
+        string lnkPath, string targetPath, string workingDirectory, string description, string iconPath, string arguments = "")
     {
         Marshal.ThrowExceptionForHR(CoCreateInstance(
             ClsidShellLink, IntPtr.Zero, CLSCTX_INPROC_SERVER, IidShellLinkW, out var unknown));
@@ -78,6 +78,7 @@ internal static partial class WindowsNative
         {
             var link = (IShellLinkW)comObject;
             link.SetPath(targetPath);
+            link.SetArguments(arguments);
             link.SetWorkingDirectory(workingDirectory);
             link.SetDescription(description);
             link.SetIconLocation(iconPath, 0);

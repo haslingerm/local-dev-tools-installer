@@ -23,8 +23,9 @@ public static class SetupConfig
 {
     private static readonly HashSet<string> KnownSettings = new(StringComparer.Ordinal)
     {
-        "dotnet", "node", "pi", "rider", "webstorm", "vscode",
+        "dotnet", "node", "pi", "rider", "webstorm", "intellij", "datagrip", "vscode",
         "vscode-extension", "vscode-extensions", "vscode-cli",
+        "npm-package", "npm-packages", "dotnet-tool", "dotnet-tools",
         "pi-base-url", "pi-model", "pi-api-key", "pi-api-key-env", "pi-provider",
         "dry-run", "ignore-system",
     };

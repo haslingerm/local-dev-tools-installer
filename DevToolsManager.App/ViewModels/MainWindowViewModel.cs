@@ -26,6 +26,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public string AppVersion => $"Version {ServiceRegistration.AppVersion}";
 
+    public string WindowTitle => $"Dev Tools Manager {ServiceRegistration.AppVersion}";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CurrentPage))]
     private NavItem _selectedNavItem;
@@ -41,13 +43,15 @@ public partial class MainWindowViewModel : ViewModelBase
         PiTabViewModel pi,
         RiderTabViewModel rider,
         WebStormTabViewModel webStorm,
+        IntelliJTabViewModel intelliJ,
+        DataGripTabViewModel dataGrip,
         VsCodeTabViewModel vsCode,
         CleanupTabViewModel cleanup)
     {
         HomeTab = home;
         OverviewTab = overview;
         ClassSetup = classSetup;
-        ProductTabs = [dotnet, node, pi, rider, webStorm, vsCode];
+        ProductTabs = [dotnet, node, pi, rider, webStorm, intelliJ, dataGrip, vsCode];
         CleanupTab = cleanup;
 
         NavItems =
@@ -61,6 +65,8 @@ public partial class MainWindowViewModel : ViewModelBase
             new NavItem("pi", pi),
             new NavItem("Rider", rider),
             new NavItem("WebStorm", webStorm),
+            new NavItem("IntelliJ IDEA", intelliJ),
+            new NavItem("DataGrip", dataGrip),
             new NavItem("VS Code", vsCode),
             NavItem.Header("MAINTENANCE"),
             new NavItem("Cleanup", cleanup),

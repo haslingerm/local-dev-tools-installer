@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using DevToolsManager.Cli;
+using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Setup;
 
 namespace DevToolsManager.App.ViewModels;
@@ -37,6 +38,7 @@ public sealed partial class ClassSetupViewModel : ViewModelBase
 
     private readonly SetupRunner _runner;
     private readonly SetupHistory _history;
+    private readonly IPlatformIntegration _platform;
     private CancellationTokenSource? _cts;
 
     [ObservableProperty]
@@ -63,8 +65,9 @@ public sealed partial class ClassSetupViewModel : ViewModelBase
     [ObservableProperty]
     private ObservableCollection<StepRow> _steps = [];
 
-    public ClassSetupViewModel(SetupRunner runner, SetupHistory history)
+    public ClassSetupViewModel(SetupRunner runner, SetupHistory history, IPlatformIntegration platform)
     {
+        _platform = platform;
         _runner = runner;
         _history = history;
     }
@@ -124,6 +127,8 @@ public sealed partial class ClassSetupViewModel : ViewModelBase
                 output.WriteLine("Preview — nothing will be changed.");
             }
 
+            output.WriteLine(HeadlessHost.DescribeDataDir(_platform));
+
             var token = _cts.Token;
             await Task.Run(() => _runner.RunAsync(request, output, results, token), token);
         }
@@ -159,6 +164,13 @@ public sealed partial class ClassSetupViewModel : ViewModelBase
                 : dryRun
                     ? $"Preview: {changed} step(s) would change something, {upToDate} already up to date."
                     : $"Done: {changed} changed, {upToDate} already up to date. Open a new terminal (or log out and in) so PATH changes take effect.";
+        if (!dryRun && !cancelled)
+        {
+            foreach (var note in _platform.EnvironmentNotes)
+            {
+                output.WriteLine($"Note: {note}");
+            }
+        }
 
         try
         {

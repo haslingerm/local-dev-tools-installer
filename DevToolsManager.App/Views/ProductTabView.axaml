@@ -72,22 +72,29 @@
                            FontSize="13"
                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
 
-                <!-- Primary install button -->
-                <Button Content="{Binding InstallButtonLabel}"
-                        Command="{Binding InstallLatestCommand}"
-                        IsVisible="{Binding ShowInstallButton}"
-                        HorizontalAlignment="Left"
-                        Padding="20,8"
-                        FontSize="14"
-                        FontWeight="SemiBold"/>
+                <SelectableTextBlock IsVisible="{Binding HasInstalledLocation}" FontSize="12" TextWrapping="Wrap"
+                                     Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}">
+                    <Run Text="Installed in: "/>
+                    <Run Text="{Binding InstalledLocation}"/>
+                </SelectableTextBlock>
 
-                <!-- Open button (IDE tabs only) -->
-                <Button Content="{Binding DisplayName, StringFormat='Open {0}'}"
-                        Command="{Binding OpenCommand}"
-                        IsVisible="{Binding ShowOpenButton}"
-                        HorizontalAlignment="Left"
-                        Padding="20,8"
-                        FontSize="14"/>
+                <!-- Install / update and open -->
+                <WrapPanel Orientation="Horizontal">
+                    <Button Content="{Binding InstallButtonLabel}"
+                            Command="{Binding InstallLatestCommand}"
+                            IsVisible="{Binding ShowInstallButton}"
+                            Margin="0,0,10,0"
+                            Padding="20,8"
+                            FontSize="14"
+                            FontWeight="SemiBold"/>
+                    <Button Content="{Binding DisplayName, StringFormat='▶ Open {0}'}"
+                            Command="{Binding OpenCommand}"
+                            IsVisible="{Binding ShowOpenButton}"
+                            Classes="accent"
+                            Padding="20,8"
+                            FontSize="14"
+                            FontWeight="SemiBold"/>
+                </WrapPanel>
 
                 <!-- Install progress -->
                 <StackPanel IsVisible="{Binding ShowProgress}" Spacing="6">

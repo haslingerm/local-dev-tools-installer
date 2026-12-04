@@ -11,11 +11,23 @@ namespace DevToolsManager.Core.Platform;
 public sealed class WindowsPlatformIntegration : IPlatformIntegration
 {
     private readonly IProcessRunner _runner;
-    private readonly string _localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    private readonly DataLocation _location;
+    private IReadOnlyList<string> _environmentNotes = [];
 
-    public WindowsPlatformIntegration(IProcessRunner runner) => _runner = runner;
+    public WindowsPlatformIntegration(IProcessRunner runner)
+        : this(runner, WindowsDataLocation.Resolve())
+    {
+    }
 
-    public string DataDir => Path.Combine(_localAppData, "DevToolsManager");
+    public WindowsPlatformIntegration(IProcessRunner runner, DataLocation location)
+    {
+        _runner = runner;
+        _location = location;
+    }
+
+    public string DataDir => _location.Path;
+    public string DataDirNote => _location.Note;
+    public IReadOnlyList<string> EnvironmentNotes => _environmentNotes;
     public string InstallRoot => Path.Combine(DataDir, "sdks");
     public string ActiveLinkPath => Path.Combine(DataDir, "active");
     public string CacheDir => Path.Combine(DataDir, "cache");
@@ -34,69 +46,134 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         {
             yield return @"C:\Program Files\dotnet\sdk";
             yield return @"C:\Program Files (x86)\dotnet\sdk";
-            yield return Path.Combine(_localAppData, "Microsoft", "dotnet", "sdk");
+            yield return Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "dotnet", "sdk");
         }
     }
 
     public Task WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
     {
-        using var key = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
-            ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
-
-        var currentPath = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
-        var changed = false;
-
-        if (!PathSafety.PathListContains(currentPath, activeLinkPath, ';'))
+        using (var key = Registry.CurrentUser.CreateSubKey("Environment", writable: true))
         {
-            var newPath = string.IsNullOrEmpty(currentPath)
-                ? activeLinkPath
-                : $"{activeLinkPath};{currentPath}";
-            key.SetValue("Path", newPath, RegistryValueKind.ExpandString);
-            changed = true;
-        }
+            var changed = UpdateUserPath(key, activeLinkPath);
 
-        var currentRoot = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
-        if (!string.Equals(currentRoot, activeLinkPath, StringComparison.OrdinalIgnoreCase))
-        {
-            key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
-            changed = true;
-        }
+            var currentRoot = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (!string.Equals(currentRoot, activeLinkPath, StringComparison.OrdinalIgnoreCase))
+            {
+                key.SetValue("DOTNET_ROOT", activeLinkPath, RegistryValueKind.ExpandString);
+                changed = true;
+            }
 
-        // The broadcast can block for seconds on hung top-level windows; only send it when needed.
-        if (changed)
-        {
-            WindowsNative.BroadcastSettingChange();
+            // The broadcast can block for seconds on hung top-level windows; only send it when needed.
+            if (changed)
+            {
+                WindowsNative.BroadcastSettingChange();
+            }
         }
 
         // Subprocesses (the post-switch smoke test cmd) inherit our PATH, not the registry's.
         // Without this, `cmd /c dotnet --version` can't find dotnet immediately after bootstrap.
-        var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
-        if (!PathSafety.PathListContains(procPath, activeLinkPath, ';'))
-        {
-            Environment.SetEnvironmentVariable(
-                "PATH",
-                string.IsNullOrEmpty(procPath) ? activeLinkPath : $"{activeLinkPath};{procPath}");
-        }
+        PrependToProcessPath(activeLinkPath);
         Environment.SetEnvironmentVariable("DOTNET_ROOT", activeLinkPath);
+
+        RefreshShellHooks();
 
         return Task.CompletedTask;
     }
 
     public Task EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default)
     {
-        using var envKey = Registry.CurrentUser.OpenSubKey("Environment", writable: true)
-            ?? Registry.CurrentUser.CreateSubKey("Environment", writable: true);
-
-        var currentPath = (string?)envKey.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
-        if (!PathSafety.PathListContains(currentPath, directory, ';'))
+        using (var envKey = Registry.CurrentUser.CreateSubKey("Environment", writable: true))
         {
-            envKey.SetValue(
-                "Path",
-                string.IsNullOrEmpty(currentPath) ? directory : $"{directory};{currentPath}",
-                RegistryValueKind.ExpandString);
-            WindowsNative.BroadcastSettingChange();
+            if (UpdateUserPath(envKey, directory))
+            {
+                WindowsNative.BroadcastSettingChange();
+            }
         }
 
+        PrependToProcessPath(directory);
+        RefreshShellHooks();
+
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveEnvironmentAsync(CancellationToken ct = default)
+    {
+        using (var key = Registry.CurrentUser.CreateSubKey("Environment", writable: true))
+        {
+            var changed = false;
+            var currentPath = (string?)key.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+            var entries = currentPath.Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (entries.RemoveAll(e => IsUnder(DataDir, Environment.ExpandEnvironmentVariables(e.Trim()))) > 0)
+            {
+                key.SetValue("Path", string.Join(';', entries), RegistryValueKind.ExpandString);
+                changed = true;
+            }
+
+            var root = (string?)key.GetValue("DOTNET_ROOT", null, RegistryValueOptions.DoNotExpandEnvironmentNames);
+            if (root is not null && IsUnder(DataDir, Environment.ExpandEnvironmentVariables(root)))
+            {
+                key.DeleteValue("DOTNET_ROOT", throwOnMissingValue: false);
+                changed = true;
+            }
+
+            if (changed)
+            {
+                WindowsNative.BroadcastSettingChange();
+            }
+        }
+
+        // No entries: removes the cmd AutoRun segment and the PowerShell profile blocks.
+        _environmentNotes = WindowsShellHooks.Apply(DataDir, [], null);
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Puts <paramref name="directory" /> on the user PATH (registry) if missing, and drops entries
+    /// that point into the profile data directory of earlier versions when the data now lives
+    /// elsewhere. Returns whether the value changed.
+    /// </summary>
+    private bool UpdateUserPath(RegistryKey envKey, string directory)
+    {
+        var currentPath = (string?)envKey.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        var entries = currentPath.Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+
+        var profileDataDir = WindowsDataLocation.ProfileDataDir;
+        if (!string.Equals(Path.GetFullPath(DataDir), Path.GetFullPath(profileDataDir), StringComparison.OrdinalIgnoreCase))
+        {
+            entries.RemoveAll(e => IsUnder(profileDataDir, Environment.ExpandEnvironmentVariables(e.Trim())));
+        }
+
+        if (!PathSafety.PathListContains(string.Join(';', entries), directory, ';'))
+        {
+            entries.Insert(0, directory);
+        }
+
+        var newPath = string.Join(';', entries);
+        if (newPath == currentPath)
+        {
+            return false;
+        }
+
+        envKey.SetValue("Path", newPath, RegistryValueKind.ExpandString);
+        return true;
+    }
+
+    private static bool IsUnder(string root, string path)
+    {
+        try
+        {
+            return Path.IsPathFullyQualified(path) && PathSafety.IsInsideRoot(root, path);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    private static void PrependToProcessPath(string directory)
+    {
         var procPath = Environment.GetEnvironmentVariable("PATH") ?? "";
         if (!PathSafety.PathListContains(procPath, directory, ';'))
         {
@@ -104,8 +181,112 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 "PATH",
                 string.IsNullOrEmpty(procPath) ? directory : $"{directory};{procPath}");
         }
+    }
 
-        return Task.CompletedTask;
+    /// <summary>
+    /// Rewrites the cmd / PowerShell hooks from the managed entries of the user PATH, so new
+    /// terminals find the managed tools before system-wide installations (machine PATH entries
+    /// such as C:\Program Files\dotnet otherwise always come first). The .NET active link only
+    /// counts while it points at a real SDK: the "no SDK selected" stub must never hide a
+    /// system-wide dotnet. Problems become <see cref="EnvironmentNotes" />; they never fail an install.
+    /// </summary>
+    private void RefreshShellHooks()
+    {
+        try
+        {
+            var (entries, dotnetRoot) = ManagedEnvironment();
+            _environmentNotes = WindowsShellHooks.Apply(DataDir, entries, dotnetRoot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            _environmentNotes = [$"Could not set up cmd / PowerShell to prefer the managed tools: {ex.Message}"];
+        }
+    }
+
+    /// <summary>
+    /// The managed directories of the user PATH (in order) and the DOTNET_ROOT to use — what the
+    /// terminal hooks and the IDE launcher put in front of the inherited environment.
+    /// </summary>
+    private (List<string> Entries, string? DotnetRoot) ManagedEnvironment()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey("Environment");
+        var userPath = (string?)key?.GetValue("Path", "", RegistryValueOptions.DoNotExpandEnvironmentNames) ?? "";
+        var dotnetActive = File.Exists(Path.Combine(ActiveLinkPath, "dotnet.exe"));
+
+        var entries = userPath.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(e => Path.TrimEndingDirectorySeparator(Environment.ExpandEnvironmentVariables(e)))
+            .Where(e => IsUnder(DataDir, e) && Directory.Exists(e))
+            .Where(e => dotnetActive || !string.Equals(e, ActiveLinkPath, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        return (entries, dotnetActive ? ActiveLinkPath : null);
+    }
+
+    /// <summary>
+    /// The copy of this executable that Start Menu shortcuts run (<c>launch &lt;product&gt;</c>), so
+    /// IDEs started there see the managed tools first — a .lnk cannot set environment variables.
+    /// A copy in the install location, because the downloaded executable may be moved or deleted.
+    /// <c>null</c> for development builds (not a single file), which keep direct shortcuts.
+    /// </summary>
+    private string? EnsureLauncherCopy()
+    {
+        var self = Environment.ProcessPath;
+        if (self is null || !string.Equals(Path.GetFileName(self), "DevToolsManager.exe", StringComparison.OrdinalIgnoreCase) ||
+            File.Exists(Path.Combine(Path.GetDirectoryName(self)!, "DevToolsManager.dll")))
+        {
+            return null;
+        }
+
+        var binDir = Path.Combine(DataDir, "bin");
+        var copy = Path.Combine(binDir, "DevToolsManager.exe");
+        if (string.Equals(Path.GetFullPath(self), Path.GetFullPath(copy), StringComparison.OrdinalIgnoreCase))
+        {
+            return copy;
+        }
+
+        try
+        {
+            var source = new FileInfo(self);
+            var target = new FileInfo(copy);
+            if (target.Exists && target.Length == source.Length && target.LastWriteTimeUtc == source.LastWriteTimeUtc)
+            {
+                return copy;
+            }
+
+            Directory.CreateDirectory(binDir);
+            var temp = copy + ".new";
+            File.Copy(self, temp, overwrite: true);
+            File.SetLastWriteTimeUtc(temp, source.LastWriteTimeUtc);
+            if (target.Exists)
+            {
+                // A running executable cannot be overwritten, but it can be renamed.
+                var old = copy + ".old";
+                File.Delete(old);
+                File.Move(copy, old);
+            }
+
+            File.Move(temp, copy);
+            TryDelete(copy + ".old");
+
+            return copy;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return File.Exists(copy) ? copy : null;
+        }
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // still running; removed next time
+        }
     }
 
     public async Task CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default)
@@ -141,6 +322,12 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
                 throw new InvalidOperationException(
                     $"Failed to create junction '{ActiveLinkPath}' -> '{fullTarget}': {error}; mklink fallback: {result.Stderr}");
             }
+        }
+
+        // Switching between the stub and a real SDK changes whether the hooks include .NET.
+        if (IsBootstrapped())
+        {
+            RefreshShellHooks();
         }
     }
 
@@ -194,7 +381,16 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
 
         var workingDir = Path.GetDirectoryName(spec.ExecutablePath) ?? "";
 
-        WindowsNative.CreateShortcut(lnkPath, spec.ExecutablePath, workingDir, spec.Comment, spec.IconPath);
+        // Through the launcher copy (which sets PATH / DOTNET_ROOT), with the IDE's own icon.
+        if (EnsureLauncherCopy() is { } launcher)
+        {
+            WindowsNative.CreateShortcut(
+                lnkPath, launcher, workingDir, spec.Comment, spec.IconPath, $"launch {spec.ProductSlug}");
+        }
+        else
+        {
+            WindowsNative.CreateShortcut(lnkPath, spec.ExecutablePath, workingDir, spec.Comment, spec.IconPath);
+        }
 
         return Task.CompletedTask;
     }
@@ -222,9 +418,33 @@ public sealed class WindowsPlatformIntegration : IPlatformIntegration
         string executablePath,
         CancellationToken ct = default)
     {
-        // On Windows the environment is set via registry (WriteEnvironmentAsync) and is
-        // inherited by child processes, so launching the executable directly is correct.
-        return _runner.LaunchAsync(executablePath, [], ct);
+        // Like a new terminal: the managed tools come before system-wide installations (the
+        // machine PATH otherwise wins, e.g. C:\Program Files\dotnet over the managed SDK).
+        var start = new System.Diagnostics.ProcessStartInfo(executablePath)
+        {
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(executablePath) ?? "",
+        };
+        try
+        {
+            var (entries, dotnetRoot) = ManagedEnvironment();
+            var inherited = (start.Environment.TryGetValue("PATH", out var p) ? p : "") ?? "";
+            var rest = inherited.Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Where(e => !entries.Contains(Path.TrimEndingDirectorySeparator(e.Trim()), StringComparer.OrdinalIgnoreCase));
+            start.Environment["PATH"] = string.Join(';', entries.Concat(rest));
+            if (dotnetRoot is not null)
+            {
+                start.Environment["DOTNET_ROOT"] = dotnetRoot;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            // start with the inherited environment rather than not at all
+        }
+
+        using var process = System.Diagnostics.Process.Start(start);
+
+        return Task.CompletedTask;
     }
 
     public async Task<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default)

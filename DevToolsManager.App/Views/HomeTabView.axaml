@@ -22,12 +22,14 @@
                     <TextBlock Text="• .NET SDK — Microsoft's runtime and compiler for C# / F# / VB.NET"/>
                     <TextBlock Text="• JetBrains Rider — the cross-platform .NET IDE"/>
                     <TextBlock Text="• JetBrains WebStorm — the JavaScript / TypeScript IDE"/>
+                    <TextBlock Text="• IntelliJ IDEA — the Java / Kotlin IDE"/>
+                    <TextBlock Text="• JetBrains DataGrip — the database IDE"/>
                     <TextBlock Text="• Node.js — JavaScript runtime with npm"/>
                     <TextBlock Text="• Visual Studio Code — editor, plus its extensions (also for a VS Code that is already installed)"/>
                     <TextBlock Text="• pi — the coding agent from pi.dev, including its model configuration"/>
                 </StackPanel>
                 <TextBlock TextWrapping="Wrap" Margin="0,4,0,0"
-                           Text="Everything is installed into your user profile, so you don't need administrator rights."/>
+                           Text="Everything is installed for you alone (on Windows in C:\DevTools\&lt;your user name&gt;, outside your user profile), so you don't need administrator rights."/>
             </StackPanel>
 
             <StackPanel Spacing="8">
@@ -43,7 +45,7 @@
                     </TextBlock>
                     <TextBlock TextWrapping="Wrap">
                         <Run FontWeight="SemiBold" Text="3. Open it. "/>
-                        <Run Text="After Rider or WebStorm finishes installing, the same screen offers an &quot;Open&quot; button. For .NET, a fresh terminal or IDE picks it up automatically."/>
+                        <Run Text="After an IDE finishes installing, the same screen offers an &quot;Open&quot; button. For .NET, a fresh terminal or IDE picks it up automatically."/>
                     </TextBlock>
                 </StackPanel>
             </StackPanel>

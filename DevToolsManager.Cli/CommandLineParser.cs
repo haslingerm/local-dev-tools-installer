@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.VsCode;
@@ -19,6 +20,8 @@ public static partial class CommandLineParser
         ["--node"] = IdeProduct.NodeJs,
         ["--rider"] = IdeProduct.Rider,
         ["--webstorm"] = IdeProduct.WebStorm,
+        ["--intellij"] = IdeProduct.IntelliJ,
+        ["--datagrip"] = IdeProduct.DataGrip,
         ["--vscode"] = IdeProduct.VsCode,
     };
 
@@ -26,6 +29,16 @@ public static partial class CommandLineParser
 
     [GeneratedRegex(@"^\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.-]+)?$")]
     private static partial Regex VersionRegex();
+
+    // An npm version, range or dist-tag: 19, 19.2.1, ^19.1, next, 5.x (no spaces, no shell syntax).
+    [GeneratedRegex(@"^[0-9A-Za-z.^~*-]{1,64}$")]
+    private static partial Regex NpmVersionSpecRegex();
+
+    [GeneratedRegex(@"^(?:@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*$")]
+    private static partial Regex NpmNameRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$")]
+    private static partial Regex NuGetIdRegex();
 
     public static CliCommand Parse(IReadOnlyList<string> args, Func<string, string?>? getEnvironmentVariable = null)
     {
@@ -41,6 +54,8 @@ public static partial class CommandLineParser
             "-h" or "--help" or "help" or "/?" => new ShowHelp(),
             "--version" or "version" => new ShowVersion(),
             "status" => args.Count == 1 ? new ShowStatus() : new CliError("'status' takes no options."),
+            "cleanup" => ParseCleanup(args),
+            "launch" => ParseLaunch(args),
             "setup" => ExpandConfigFiles(args) switch
             {
                 (null, var error) => new CliError(error),
@@ -119,6 +134,7 @@ public static partial class CommandLineParser
         VersionRequest? pi = null;
         var products = new Dictionary<IdeProduct, VersionRequest>();
         var extensions = new List<ExtensionSource>();
+        var packages = new List<PackageRequest>();
         string? vsCodeCli = null;
         string? piBaseUrl = null;
         string? piApiKey = null;
@@ -210,6 +226,30 @@ public static partial class CommandLineParser
                         }
 
                         extensions.Add(source);
+                    }
+
+                    break;
+                }
+                case "--npm-package" or "--npm-packages" or "--dotnet-tool" or "--dotnet-tools":
+                {
+                    var kind = name.StartsWith("--npm", StringComparison.Ordinal) ? PackageKind.Npm : PackageKind.DotnetTool;
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError(kind == PackageKind.Npm
+                            ? $"{name} needs a package name, e.g. @angular/cli or typescript@5."
+                            : $"{name} needs a tool id, e.g. dotnet-ef or dotnet-ef@9.");
+                    }
+
+                    foreach (var item in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (!TryParsePackage(kind, item, out var package, out var error))
+                        {
+                            return new CliError(error);
+                        }
+
+                        packages.RemoveAll(p => p.Kind == package.Kind && p.Id.Equals(package.Id, StringComparison.OrdinalIgnoreCase));
+                        packages.Add(package);
                     }
 
                     break;
@@ -311,6 +351,7 @@ public static partial class CommandLineParser
             Pi = pi,
             PiModel = piModelConfig,
             VsCodeExtensions = extensions,
+            Packages = packages,
             VsCodeCli = vsCodeCli,
             DryRun = dryRun,
             IgnoreSystemInstalls = ignoreSystem,
@@ -319,6 +360,82 @@ public static partial class CommandLineParser
         return request.IsEmpty
             ? new CliError("Nothing to do: name at least one component (e.g. --dotnet, --rider, --vscode).")
             : new RunSetup(request, redactedCommandLine);
+    }
+
+    private static CliCommand ParseLaunch(IReadOnlyList<string> args)
+    {
+        var launchable = IdeProductInfo.All.Where(IdeProductInfo.HasShortcut).ToList();
+        foreach (var product in launchable)
+        {
+            if (args.Count == 2 && string.Equals(IdeProductInfo.Slug(product), args[1], StringComparison.OrdinalIgnoreCase))
+            {
+                return new RunLaunch(product);
+            }
+        }
+
+        return new CliError($"Usage: launch <{string.Join('|', launchable.Select(IdeProductInfo.Slug))}>");
+    }
+
+    private static CliCommand ParseCleanup(IReadOnlyList<string> args)
+    {
+        bool all = false, force = false, dryRun = false;
+        foreach (var arg in args.Skip(1))
+        {
+            switch (arg)
+            {
+                case "--all":
+                    all = true;
+                    break;
+                case "--force":
+                    force = true;
+                    break;
+                case "--dry-run":
+                    dryRun = true;
+                    break;
+                default:
+                    return new CliError($"Unknown cleanup option '{arg}'. Use --all, --force and/or --dry-run.");
+            }
+        }
+
+        return force && !all
+            ? new CliError("--force only applies to 'cleanup --all'.")
+            : new RunCleanup(all, force, dryRun);
+    }
+
+    /// <summary><c>name</c> or <c>name@version</c>; npm scopes (<c>@angular/cli@19</c>) are kept.</summary>
+    public static bool TryParsePackage(PackageKind kind, string text, out PackageRequest package, out string error)
+    {
+        package = null!;
+        var at = text.LastIndexOf('@');
+        var (id, version) = at > 0 ? (text[..at], text[(at + 1)..]) : (text, "");
+
+        var validId = kind == PackageKind.Npm ? NpmNameRegex().IsMatch(id) : NuGetIdRegex().IsMatch(id);
+        if (!validId)
+        {
+            error = kind == PackageKind.Npm
+                ? $"Invalid npm package name '{id}' (lowercase, e.g. @angular/cli or typescript)."
+                : $"Invalid .NET tool id '{id}' (e.g. dotnet-ef).";
+            return false;
+        }
+
+        VersionRequest request;
+        if (version.Length == 0 || version.Equals("latest", StringComparison.OrdinalIgnoreCase))
+        {
+            request = new LatestVersion();
+        }
+        else if (kind == PackageKind.Npm ? NpmVersionSpecRegex().IsMatch(version) : VersionRegex().IsMatch(version))
+        {
+            request = new SpecificVersion(version);
+        }
+        else
+        {
+            error = $"Invalid version '{version}' for {id}.";
+            return false;
+        }
+
+        package = new PackageRequest(kind, id, request);
+        error = "";
+        return true;
     }
 
     /// <summary><c>latest</c> (or <c>lts</c> for Node.js) or a version / version line.</summary>

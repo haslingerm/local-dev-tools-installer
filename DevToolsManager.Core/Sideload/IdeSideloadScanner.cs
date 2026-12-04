@@ -24,6 +24,8 @@ public sealed class IdeSideloadScanner
     [
         ("Rider-",     IdeProduct.Rider),
         ("WebStorm-",  IdeProduct.WebStorm),
+        ("idea-",      IdeProduct.IntelliJ),
+        ("datagrip-",  IdeProduct.DataGrip),
     ];
 
     private readonly IPlatformIntegration _platform;

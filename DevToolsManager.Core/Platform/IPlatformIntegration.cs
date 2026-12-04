@@ -3,6 +3,15 @@ namespace DevToolsManager.Core.Platform;
 public interface IPlatformIntegration
 {
     public string DataDir { get; }
+
+    /// <summary>Why <see cref="DataDir" /> is where it is, when that is not the default (override, fallback); otherwise empty.</summary>
+    public string DataDirNote => "";
+
+    /// <summary>
+    /// Notes from the last environment change of this process for the user, e.g. a shell that
+    /// could not be set up. Empty when everything worked.
+    /// </summary>
+    public IReadOnlyList<string> EnvironmentNotes => [];
     public string InstallRoot { get; }
     public string ActiveLinkPath { get; }
     public string CacheDir { get; }
@@ -23,6 +32,12 @@ public interface IPlatformIntegration
     /// </summary>
     public Task EnsureUserPathEntryAsync(string key, string directory, CancellationToken ct = default);
     public Task CreateOrUpdateLinkAsync(string targetPath, CancellationToken ct = default);
+
+    /// <summary>
+    /// Undoes every environment change of this tool: PATH entries into <see cref="DataDir" />,
+    /// <c>DOTNET_ROOT</c>, the rc-file blocks (Linux) or the terminal hooks (Windows).
+    /// </summary>
+    public Task RemoveEnvironmentAsync(CancellationToken ct = default);
     public Task<string> RunInShellAsync(string command, int timeoutSeconds = 30, CancellationToken ct = default);
     public bool IsBootstrapped();
 

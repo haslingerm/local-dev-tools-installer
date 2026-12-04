@@ -1,8 +1,12 @@
 # Dev Tools Manager
 
-Dev Tools Manager installs and manages developer tools in your user profile — **no admin rights
+Dev Tools Manager installs and manages developer tools for the current user — **no admin rights
 needed**. It is a single executable: double-click it for the desktop UI, or run it from a terminal
 or script with command-line options for a fully unattended (headless) setup.
+
+Download the zip for your platform from the releases page and extract it. On Linux the extracted
+`DevToolsManager` keeps its executable bit (a binary downloaded on its own would need
+`chmod +x DevToolsManager` first).
 
 ![Dev Tools Manager: the Overview page with the navigation sidebar](docs/screenshots/overview.png)
 
@@ -10,12 +14,14 @@ It manages:
 
 | Component | Notes |
 |---|---|
-| .NET SDK | Sets `PATH` / `DOTNET_ROOT` for the user; switch between installed SDKs |
-| Node.js | Official binary build incl. `npm`, `npx`, `corepack`; put on the user `PATH` |
+| .NET SDK | Sets `PATH` / `DOTNET_ROOT` for the user (ahead of a system-wide .NET); switch between installed SDKs |
+| Node.js | Official binary build incl. `npm`, `npx`, `corepack`; put on the user `PATH` (ahead of a system-wide Node.js) |
 | pi coding agent ([pi.dev](https://pi.dev)) | Installed with the managed Node.js; model configuration included |
-| JetBrains Rider, WebStorm | Start Menu / `.desktop` launcher |
+| JetBrains Rider, WebStorm, IntelliJ IDEA, DataGrip | Start Menu / `.desktop` launcher that starts the IDE with the managed .NET / Node.js |
 | Visual Studio Code | User-local archive build with launcher |
 | VS Code extensions | For the managed VS Code **or a VS Code already installed on the system** |
+| Global npm packages | e.g. `@angular/cli`, `typescript`; installed with the managed Node.js |
+| .NET tools | e.g. `dotnet-ef`; from nuget.org, with the managed .NET SDK (or a `dotnet` on PATH) |
 
 Every download is verified against the vendor's published SHA-256/SHA-512 checksum before it is
 extracted. Each product keeps an *active* version pointer, so updating or switching versions is
@@ -49,7 +55,9 @@ by other means).
 - **pi page** — install/update pi and configure its model: base URL, model name and provider id
   are shown and editable; the API key has its own field, so a scripted setup can prepare
   everything else and users only paste their key.
-- **Cleanup** — remove old versions; active versions are protected.
+- **Cleanup** — remove old versions; active versions are protected (headless: `cleanup`).
+
+Every installed IDE has an **Open** button on its page and on the Overview.
 
 ![Node.js page: a system-wide Node.js is detected and shown before installing](docs/screenshots/nodejs.png)
 
@@ -67,10 +75,12 @@ rider
 vscode
 vscode-extension ms-dotnettools.csdevkit
 vscode-extension ms-dotnettools.csharp
+dotnet-tool dotnet-ef
 
 # Node.js and the pi coding agent with the school's model
 # (each student enters their own API key on the pi page)
 node lts
+npm-package @angular/cli
 pi
 pi-base-url https://llm.example.com/v1
 pi-model my-model
@@ -92,7 +102,10 @@ pi-model my-model
 
 ```text
 DevToolsManager setup [options]      install / activate tools without UI
-DevToolsManager status               show what is installed and active
+DevToolsManager status               show what is installed and active (and where)
+DevToolsManager cleanup [--all] [--force] [--dry-run]
+                                     remove inactive versions, or with --all everything
+DevToolsManager launch <ide>         start an IDE with the managed tools first on PATH
 DevToolsManager --help | --version
 ```
 
@@ -104,6 +117,8 @@ Component options take an optional version; without one, the latest release is u
 | `--node [lts\|26\|26.14.0]` | Node.js; `latest`/`lts` = newest LTS release |
 | `--rider [latest\|2026\|2026.1.1]` | JetBrains Rider. An exact version wins; otherwise a prefix such as `2026` picks the newest `2026.x` release (same for all components) |
 | `--webstorm [latest\|<version>]` | JetBrains WebStorm |
+| `--intellij [latest\|<version>]` | IntelliJ IDEA (the unified distribution) |
+| `--datagrip [latest\|<version>]` | JetBrains DataGrip |
 | `--vscode [latest\|<version>]` | Visual Studio Code |
 | `--vscode-extension <ext>` | Extension to install: `publisher.name`, `publisher.name@1.2.3` or a `.vsix` path. Repeatable or comma-separated |
 | `--vscode-cli <path>` | Install extensions through this `code` launcher instead of the auto-detected one |
@@ -112,6 +127,8 @@ Component options take an optional version; without one, the latest release is u
 | `--pi-model <name>` | Model name; becomes pi's default model |
 | `--pi-api-key <key>` / `--pi-api-key-env <VAR>` | Optional API key (or the name of an environment variable holding it) |
 | `--pi-provider <id>` | Provider id in pi's `models.json` (default: `custom`) |
+| `--npm-package <name[@version]>` | Global npm package, e.g. `@angular/cli`, `typescript@5` (version, range or dist-tag). Needs Node.js. Repeatable or comma-separated |
+| `--dotnet-tool <id[@version]>` | .NET tool, e.g. `dotnet-ef`, `dotnet-ef@9` (newest 9.x). Repeatable or comma-separated |
 | `--config <file>` | Read settings from a [setup block](#setup-blocks-class-setup) file; can be combined with other options |
 | `--ignore-system` | Install even if exactly the resolved version is already installed system-wide |
 | `--dry-run` | Resolve versions and show what would happen without changing anything |
@@ -128,7 +145,30 @@ Behaviour:
   on the UI's Overview page; `status` prints the current state, including system-wide installations.
 - **VS Code extensions** go to the managed VS Code if there is one, otherwise to a VS Code found
   on the system (`PATH` and the default install locations), unless `--vscode-cli` is given.
-- New `PATH` entries apply to new terminals / after logging in again.
+- New `PATH` entries apply to new terminals / after logging in again. The output names the
+  install location and the directory of every installed version.
+
+Global npm packages go to `npm-global/` and .NET tools to `dotnet-tools/` below the install
+location (not to `%APPDATA%\npm` / `~/.dotnet/tools` in the profile); both folders are put on the
+user `PATH`, so they work in every terminal and IDE, and `dotnet ef` finds `dotnet-ef`. The user's
+`~/.npmrc` gets `prefix=<install location>/npm-global` (unless it sets a prefix already), so a
+`npm install -g` typed later lands there as well. A .NET tool needs a matching .NET runtime: e.g.
+`dotnet-ef@9` needs .NET 9 — install the tool version that matches the SDK.
+
+### Cleanup (e.g. after an exam)
+
+```text
+DevToolsManager cleanup                    remove inactive versions (like the Cleanup page)
+DevToolsManager cleanup --all              remove everything this tool installed and changed
+DevToolsManager cleanup --all --force      ... and end programs still running from the install location
+```
+
+`cleanup --all` removes all .NET SDKs, IDEs, Node.js versions, global packages and .NET tools,
+the shortcuts, the `PATH` / `DOTNET_ROOT` entries, the terminal setup (rc-file blocks; on Windows
+the cmd `AutoRun` and PowerShell profile blocks) and its `~/.npmrc` prefix line. Sideload archives
+in the install location, IDE settings and pi's model configuration are kept. Without `--force`, it
+stops before deleting anything if a program (an IDE, `node`, ...) is still running from the install
+location. `--dry-run` lists what would be removed.
 
 ### Examples
 
@@ -189,6 +229,26 @@ $p.ExitCode
 
 pi needs a bash on Windows (e.g. Git for Windows); see the pi documentation.
 
+**Managed tools come first in new terminals.** Windows builds a program's `PATH` from the
+machine `PATH` followed by the user `PATH`, and only administrators can change the machine part —
+so a user `PATH` entry alone never beats e.g. `C:\Program Files\dotnet` or `C:\Program Files\nodejs`.
+Dev Tools Manager therefore also sets up the terminals (no admin rights needed):
+
+- **cmd**: a command in the per-user `AutoRun` value (`HKCU\Software\Microsoft\Command Processor`)
+  puts the managed directories first. Other `AutoRun` commands (clink, conda, ...) are kept.
+- **PowerShell** (Windows PowerShell and PowerShell 7): a marked block in `profile.ps1` in
+  `Documents\WindowsPowerShell` and `Documents\PowerShell` does the same. Windows PowerShell only
+  runs a profile if the execution policy allows local scripts: if no policy was chosen (the
+  client default, *Restricted*), the current user's policy is set to `RemoteSigned` (what Windows'
+  *For developers* settings page does). A policy set by group policy, an administrator or the
+  user is left alone, and the output says that the profile was skipped.
+
+IDEs get the same: their Start Menu shortcuts run a copy of Dev Tools Manager kept in the install
+location (`bin\DevToolsManager.exe launch <ide>`, no console window), which starts the IDE with the
+managed directories first on `PATH` and `DOTNET_ROOT` set — so Rider builds with the managed .NET SDK
+and VS Code finds the managed Node.js. The *Open* buttons do the same. Other programs started from
+Explorer still see a system-wide version first.
+
 ## pi model configuration
 
 pi reads custom models from `models.json` and the default model from `settings.json` in its agent
@@ -205,6 +265,7 @@ Archives placed next to the executable or in the data directory's `sideload/` (.
 
 - .NET: the official `dotnet-sdk-<version>-<rid>.tar.gz|.zip`
 - JetBrains: the official `Rider-<version>.tar.gz`, `Rider-<version>.win.zip`, `-aarch64` variants
+  (likewise `WebStorm-`, `idea-` for IntelliJ IDEA and `datagrip-`)
 - VS Code: `VSCode-<platform>-<version>.zip|.tar.gz`, e.g. the official
   `VSCode-win32-x64-1.148.0.zip`; rename the Linux download to `VSCode-linux-x64-<version>.tar.gz`
 
@@ -216,11 +277,32 @@ with stricter extraction limits.
 
 | | Linux | Windows |
 |---|---|---|
-| Data root | `${XDG_DATA_HOME:-~/.local/share}/dev-tools-manager` | `%LOCALAPPDATA%\DevToolsManager` |
-| Environment | marked blocks in `~/.profile`, `~/.bashrc`, `~/.zshrc`; fish `conf.d` | user `Path` / `DOTNET_ROOT` registry values |
+| Data root | `${XDG_DATA_HOME:-~/.local/share}/dev-tools-manager` | `%SystemDrive%\DevTools\<user name>` (outside the user profile) |
+| Environment | marked blocks in `~/.profile`, `~/.bashrc`, `~/.zshrc`; fish `conf.d` | user `Path` / `DOTNET_ROOT` registry values, cmd `AutoRun`, PowerShell `profile.ps1` |
+
+The data root is shown on the Overview page and by `status`. Set `DEVTOOLS_MANAGER_HOME` to an
+absolute path to use another location (e.g. a second drive).
+
+On Linux, centrally managed homes (LDAP / Active Directory users with NFS or SMB home directories)
+have the same problem as small Windows profiles: quotas, and slow installs over the network. Linux
+has no standard folder outside the home that every user may write to, so ask the administrators for
+a local per-user folder (e.g. `/local/$USER`) and set `DEVTOOLS_MANAGER_HOME` to it, e.g. in
+`/etc/profile.d/`. The Overview and `status` point this out when the install location is on a
+network file system. The rc-file blocks only take effect where their folder exists, so a roaming
+home is harmless on computers without the installation.
+
+On Windows, user profiles are often small (quotas, roaming profiles), so the data lives in
+`C:\DevTools\<user name>` instead. Several users can share a computer safely: `C:\DevTools` is
+created so that users can only add their own folder (no non-admin can rename, delete or
+re-permission it), and each user's folder is accessible to that user, SYSTEM and Administrators
+only. If an existing `C:\DevTools` or user folder does not meet that (or the folder cannot be
+created), the profile (`%LOCALAPPDATA%\DevToolsManager`) is used and the Overview says why.
+Installations made by version 0.11 or earlier stay in `%LOCALAPPDATA%\DevToolsManager`; remove
+that folder and install again to move out of the profile.
 
 Below the data root: `sdks/` (.NET), `ides/<product>/<version>` (IDEs, VS Code, Node.js),
-`npm-global/` (pi), `cache/`, `state.json` and `setup-history.json`.
+`npm-global/` (pi and other npm packages), `dotnet-tools/`, `bin/` (Windows: the launcher used by
+the Start Menu shortcuts), `cache/`, `state.json` and `setup-history.json`.
 
 Existing system-wide installations (from an administrator, a package manager, JetBrains
 Toolbox or nvm) are detected and shown, but left untouched.
@@ -266,7 +348,8 @@ CI:
 - `.github/workflows/build_and_test.yml` — on pushes to and pull requests into `main`: locked
   restore, build and tests on Linux and Windows, plus a trimmed publish that fails on trim warnings.
 - `.github/workflows/release.yml` (manual dispatch) — runs the tests, publishes both trimmed
-  binaries with the requested version (trim warnings fail the release) and creates a GitHub release.
+  binaries with the requested version (trim warnings fail the release), zips them (one zip per
+  platform; the Linux zip keeps the executable bit) and creates a GitHub release.
 
 ## License
 

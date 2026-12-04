@@ -1,5 +1,6 @@
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.State;
@@ -18,6 +19,9 @@ public sealed record ComponentStatus(
     string Note = "")
 {
     public IReadOnlyList<SystemInstall> SystemInstalls { get; init; } = [];
+
+    /// <summary>The IDE / editor / runtime this row is about, if it is one of the <c>ides/</c> products.</summary>
+    public IdeProduct? Product { get; init; }
 }
 
 /// <summary>
@@ -32,6 +36,8 @@ public sealed class InventoryService
     private readonly StateManager _state;
     private readonly PiAgentManager _pi;
     private readonly SystemToolDetector _systemTools;
+    private readonly NpmGlobalPackages _npmPackages;
+    private readonly DotnetToolPackages _dotnetTools;
 
     public InventoryService(
         IPlatformIntegration platform,
@@ -39,8 +45,12 @@ public sealed class InventoryService
         IdeDiscovery ideDiscovery,
         StateManager state,
         PiAgentManager pi,
-        SystemToolDetector systemTools)
+        SystemToolDetector systemTools,
+        NpmGlobalPackages npmPackages,
+        DotnetToolPackages dotnetTools)
     {
+        _npmPackages = npmPackages;
+        _dotnetTools = dotnetTools;
         _platform = platform;
         _sdkDiscovery = sdkDiscovery;
         _ideDiscovery = ideDiscovery;
@@ -52,7 +62,7 @@ public sealed class InventoryService
     public async Task<IReadOnlyList<ComponentStatus>> GetComponentsAsync(CancellationToken ct = default)
     {
         var state = _state.Load();
-        var components = new List<(ComponentStatus Status, SystemTool Tool)>();
+        var components = new List<(ComponentStatus Status, SystemTool? Tool)>();
 
         var sdks = _sdkDiscovery.Scan(state.ActiveVersion);
         components.Add((new ComponentStatus(
@@ -68,7 +78,7 @@ public sealed class InventoryService
                 IdeProductInfo.DisplayName(product),
                 active,
                 _ideDiscovery.Scan(product, active).Select(i => i.Version).ToList(),
-                Path.Combine(_platform.IdeInstallRoot, IdeProductInfo.Slug(product))),
+                Path.Combine(_platform.IdeInstallRoot, IdeProductInfo.Slug(product))) { Product = product },
                 SystemToolDetector.ToSystemTool(product)));
         }
 
@@ -81,9 +91,27 @@ public sealed class InventoryService
             _pi.BinDir,
             model is null ? "" : $"model: {model}"), SystemTool.Pi));
 
-        var systemInstalls = await Task.WhenAll(components.Select(c => DetectSafeAsync(c.Tool, ct)));
+        components.Add((PackagesStatus(".NET tools", _dotnetTools, []), null));
+        components.Add((PackagesStatus("npm packages", _npmPackages, [PiAgentManager.PackageName]), null));
+
+        var systemInstalls = await Task.WhenAll(components.Select(c => c.Tool is { } tool
+            ? DetectSafeAsync(tool, ct)
+            : Task.FromResult<IReadOnlyList<SystemInstall>>([])));
 
         return components.Select((c, i) => c.Status with { SystemInstalls = systemInstalls[i] }).ToList();
+    }
+
+    /// <summary>Global packages: "2 installed", with the packages and versions as the note.</summary>
+    private static ComponentStatus PackagesStatus(string name, IGlobalPackageManager manager, string[] exclude)
+    {
+        var packages = manager.ListInstalled().Where(p => !exclude.Contains(p.Id)).ToList();
+
+        return new ComponentStatus(
+            name,
+            packages.Count == 0 ? null : $"{packages.Count} installed",
+            [],
+            manager.BinDir,
+            string.Join(", ", packages.Select(p => $"{p.Id} {p.Version}")));
     }
 
     private async Task<IReadOnlyList<SystemInstall>> DetectSafeAsync(SystemTool tool, CancellationToken ct)

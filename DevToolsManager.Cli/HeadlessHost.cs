@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using DevToolsManager.Core.Install;
+using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.VsCode;
 using Microsoft.Extensions.DependencyInjection;
@@ -47,6 +49,25 @@ public static class HeadlessHost
                 await using var services = new ServiceCollection().AddDevToolsManagerCore().BuildServiceProvider();
                 return await RunSetupAsync(services, setup, stdout);
             }
+            case RunLaunch launch:
+            {
+                await using var services = new ServiceCollection().AddDevToolsManagerCore().BuildServiceProvider();
+                try
+                {
+                    await services.GetRequiredService<IdeInstaller>().LaunchAsync(launch.Product);
+                    return ExitSuccess;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    await stderr.WriteLineAsync($"error: {ex.Message}");
+                    return ExitStepFailed;
+                }
+            }
+            case RunCleanup cleanup:
+            {
+                await using var services = new ServiceCollection().AddDevToolsManagerCore().BuildServiceProvider();
+                return await RunCleanupAsync(services, cleanup, stdout);
+            }
             default:
             {
                 throw new UnreachableException();
@@ -81,6 +102,8 @@ public static class HeadlessHost
             {
                 output.WriteLine("Dry run — nothing will be changed.");
             }
+
+            output.WriteLine(DescribeDataDir(services.GetRequiredService<IPlatformIntegration>()));
 
             await services.GetRequiredService<SetupRunner>().RunAsync(setup.Request, output, results, cts.Token);
             exitCode = results.Any(r => r switch
@@ -123,20 +146,81 @@ public static class HeadlessHost
         });
         if (!setup.Request.DryRun)
         {
-            output.WriteLine("Open a new terminal (or log out and in) so PATH changes take effect.");
+            foreach (var note in services.GetRequiredService<IPlatformIntegration>().EnvironmentNotes)
+            {
+                output.WriteLine($"Note: {note}");
+            }
+
+            output.WriteLine(OperatingSystem.IsWindows()
+                ? "Open a new terminal so PATH changes take effect: new cmd and PowerShell windows use the tools " +
+                  "installed here before system-wide installations (other programs after logging in again)."
+                : "Open a new terminal (or log out and in) so PATH changes take effect.");
         }
 
         return exitCode;
     }
 
+    private static async Task<int> RunCleanupAsync(IServiceProvider services, RunCleanup cleanup, TextWriter stdout)
+    {
+        var output = new TextWriterOutput(stdout);
+        var platform = services.GetRequiredService<IPlatformIntegration>();
+        var service = services.GetRequiredService<CleanupService>();
+        var started = DateTimeOffset.Now;
+        if (cleanup.DryRun)
+        {
+            output.WriteLine("Dry run — nothing will be changed.");
+        }
+
+        output.WriteLine(DescribeDataDir(platform));
+        output.WriteLine(cleanup.All ? "==> Removing everything installed by this tool" : "==> Removing inactive versions");
+        var results = cleanup.All
+            ? await service.RemoveAllAsync(cleanup.DryRun, cleanup.Force, output)
+            : await service.RemoveOldVersionsAsync(cleanup.DryRun, output);
+        var steps = results.Select(SetupRunRecord.ToRecord).ToList();
+        var failed = steps.Count(s => s.Status == SetupHistory.Failed);
+
+        // After 'cleanup --all' there is no history left to record into.
+        if (!cleanup.All || cleanup.DryRun)
+        {
+            services.GetRequiredService<SetupHistory>().Append(new SetupRunRecord(
+                started, DateTimeOffset.Now,
+                "cleanup" + (cleanup.All ? " --all" : "") + (cleanup.DryRun ? " --dry-run" : ""), cleanup.DryRun, steps));
+        }
+
+        foreach (var note in platform.EnvironmentNotes)
+        {
+            output.WriteLine($"Note: {note}");
+        }
+
+        output.WriteLine("");
+        output.WriteLine(failed > 0
+            ? $"Cleanup finished with {failed} failed step(s)."
+            : cleanup.DryRun
+                ? $"Dry run: {steps.Count} item(s) would be removed."
+                : $"Done: {steps.Count} item(s) removed." +
+                  (cleanup.All ? " Settings of the tools (IDE settings, pi's model configuration) were kept." : ""));
+
+        return failed > 0 ? ExitStepFailed : ExitSuccess;
+    }
+
+    /// <summary>"Install location: C:\DevTools\me" plus why, when it is not the default.</summary>
+    public static string DescribeDataDir(IPlatformIntegration platform) =>
+        $"Install location: {platform.DataDir}" + (platform.DataDirNote.Length > 0 ? $" ({platform.DataDirNote})" : "");
+
     private static async Task PrintStatusAsync(IServiceProvider services, TextWriter stdout)
     {
+        await stdout.WriteLineAsync(DescribeDataDir(services.GetRequiredService<IPlatformIntegration>()));
+        await stdout.WriteLineAsync();
         foreach (var component in await services.GetRequiredService<InventoryService>().GetComponentsAsync())
         {
             var others = component.InstalledVersions.Where(v => v != component.ActiveVersion).ToList();
             await stdout.WriteLineAsync(
                 $"{component.Name,-20} {(component.ActiveVersion ?? "-"),-16}" +
                 (others.Count > 0 ? $" also installed: {string.Join(", ", others)}" : ""));
+            if (component.ActiveVersion is not null || others.Count > 0)
+            {
+                await stdout.WriteLineAsync($"{"",-20} in {component.Location}");
+            }
             if (component.Note.Length > 0)
             {
                 await stdout.WriteLineAsync($"{"",-20} {component.Note}");

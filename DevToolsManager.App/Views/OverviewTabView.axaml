@@ -13,12 +13,16 @@
                     <TextBlock TextWrapping="Wrap"
                                Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
                                Text="What is installed and active right now — by this tool and system-wide — and what recent setup runs did."/>
+                    <SelectableTextBlock Text="{Binding DataDirText}" FontSize="12" TextWrapping="Wrap"
+                                         Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"/>
                     <HyperlinkButton Content="New here? Read the instructions →" Padding="0,2"
                                      Command="{Binding OpenInstructionsCommand}"/>
                 </StackPanel>
                 <Button Grid.Column="1" Content="Refresh" VerticalAlignment="Top" Command="{Binding RefreshCommand}"/>
             </Grid>
             <ProgressBar IsIndeterminate="True" Height="2" IsVisible="{Binding IsLoading}"/>
+            <TextBlock Text="{Binding OpenError}" TextWrapping="Wrap" Foreground="OrangeRed"
+                       IsVisible="{Binding OpenError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
             <!-- Components -->
             <ItemsControl ItemsSource="{Binding Components}">
@@ -27,9 +31,11 @@
                         <Border Margin="0,0,0,4" Padding="12,8" CornerRadius="4"
                                 Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
                             <StackPanel Spacing="2">
-                                <Grid ColumnDefinitions="200,*">
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding Active}" FontWeight="SemiBold"/>
+                                <Grid ColumnDefinitions="200,*,Auto">
+                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Active}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Button Grid.Column="2" Content="▶ Open" IsVisible="{Binding CanOpen}"
+                                            Command="{Binding OpenCommand}" Classes="accent" Padding="12,3"/>
                                 </Grid>
                                 <TextBlock FontSize="11" TextWrapping="Wrap" IsVisible="{Binding HasOthers}"
                                            Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}">

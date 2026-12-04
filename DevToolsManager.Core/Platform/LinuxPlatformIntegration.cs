@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Runtime.Versioning;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Process;
@@ -12,6 +13,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
     private readonly IProcessRunner _runner;
     private readonly string _home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private readonly string _dataHome;
+    private readonly DataLocation _location;
 
     private const string MarkerStart = "# >>> dev-tools-manager >>>";
     private const string MarkerEnd = "# <<< dev-tools-manager <<<";
@@ -25,9 +27,41 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         _dataHome = !string.IsNullOrEmpty(xdgDataHome) && Path.IsPathFullyQualified(xdgDataHome)
             ? xdgDataHome
             : Path.Combine(_home, ".local", "share");
+        _location = DataLocation.FromOverride() ?? new DataLocation(Path.Combine(_dataHome, "dev-tools-manager"));
     }
 
-    public string DataDir => Path.Combine(_dataHome, "dev-tools-manager");
+    public string DataDir => _location.Path;
+
+    public string DataDirNote => _location.Note.Length > 0
+        ? _location.Note
+        : NetworkFileSystem(DataDir) is { } fs
+            ? $"in your home directory, which is on a network file system ({fs}): installs are slower and count " +
+              $"against your quota. Set {DataLocation.OverrideVariable} to a folder on a local disk to avoid that."
+            : "";
+
+    private static readonly string[] NetworkFileSystems =
+        ["nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "ceph", "glusterfs", "afs", "lustre", "9p"];
+
+    /// <summary>The network file system type <paramref name="path" /> lives on (from /proc/mounts), or <c>null</c>.</summary>
+    private static string? NetworkFileSystem(string path)
+    {
+        try
+        {
+            var full = Path.GetFullPath(path);
+            var best = File.ReadLines("/proc/mounts")
+                .Select(line => line.Split(' '))
+                .Where(f => f.Length >= 3)
+                .Select(f => (MountPoint: f[1].Replace("\\040", " ", StringComparison.Ordinal), Type: f[2]))
+                .Where(m => PathSafety.IsInsideRoot(m.MountPoint, full))
+                .MaxBy(m => m.MountPoint.Length);
+
+            return NetworkFileSystems.Contains(best.Type) ? best.Type : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
     public string InstallRoot => Path.Combine(DataDir, "sdks");
     public string ActiveLinkPath => Path.Combine(DataDir, "active");
     public string CacheDir => Path.Combine(DataDir, "cache");
@@ -57,10 +91,14 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
     public async Task WriteEnvironmentAsync(string activeLinkPath, CancellationToken ct = default)
     {
         var quoted = ShellQuote(activeLinkPath);
+        // Guarded: with a roaming (network) home, the rc file also runs on computers where the
+        // install location does not exist.
         var posixBlock = $"""
             {MarkerStart}
-            export DOTNET_ROOT={quoted}
-            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
+            if [ -d {quoted} ]; then
+                export DOTNET_ROOT={quoted}
+                case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
+            fi
             {MarkerEnd}
             """;
 
@@ -83,7 +121,9 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var quoted = ShellQuote(directory);
         var posixBlock = $"""
             {start}
-            case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
+            if [ -d {quoted} ]; then
+                case ":$PATH:" in *:{quoted}:*) ;; *) export PATH={quoted}:$PATH ;; esac
+            fi
             {end}
             """;
 
@@ -109,6 +149,36 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
 
         PrependToProcessPath(directory);
+    }
+
+    public async Task RemoveEnvironmentAsync(CancellationToken ct = default)
+    {
+        foreach (var rcFile in RcFiles())
+        {
+            var path = FileSystemLinks.IsLink(rcFile)
+                ? new FileInfo(rcFile).ResolveLinkTarget(true)?.FullName ?? rcFile
+                : rcFile;
+            if (!File.Exists(path))
+            {
+                continue;
+            }
+
+            var existing = await File.ReadAllTextAsync(path, ct);
+            var updated = RcFileBlocks.Remove(existing);
+            if (updated != existing)
+            {
+                await AtomicFile.WriteAllTextAsync(path, updated, ct);
+            }
+        }
+
+        var fishConfDir = Path.Combine(_home, ".config", "fish", "conf.d");
+        if (Directory.Exists(fishConfDir))
+        {
+            foreach (var file in Directory.EnumerateFiles(fishConfDir, "dev-tools-manager*.fish"))
+            {
+                File.Delete(file);
+            }
+        }
     }
 
     private List<string> RcFiles()
@@ -415,4 +485,16 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         .Replace("\n", "\\n")
         .Replace("\r", "\\r")
         .Replace("\t", "\\t");
+}
+
+/// <summary>The marked blocks this tool writes into shell rc files (pure text, testable on every OS).</summary>
+internal static partial class RcFileBlocks
+{
+    /// <summary>Removes every marked block (main and keyed) and the blank line written before it.</summary>
+    public static string Remove(string text) => BlockRegex().Replace(text, "");
+
+    [GeneratedRegex(
+        @"(?:\r?\n)?(?:\r?\n)?^# >>> dev-tools-manager(?::[\w.-]+)? >>>$.*?^# <<< dev-tools-manager(?::[\w.-]+)? <<<$",
+        RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex BlockRegex();
 }

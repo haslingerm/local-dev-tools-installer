@@ -3,6 +3,7 @@ using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.State;
 using DevToolsManager.Core.Util;
@@ -15,7 +16,7 @@ namespace DevToolsManager.Core.Setup;
 /// installed and active → skipped; installed but inactive → activated), failures are reported
 /// per step and do not stop independent steps. A step whose exact version is already installed
 /// system-wide (not by this tool) is skipped unless <see cref="SetupRequest.IgnoreSystemInstalls" />
-/// is set. Order: .NET, Node.js, pi, pi model, IDEs,
+/// is set. Order: .NET, .NET tools, Node.js, pi, pi model, npm packages, IDEs,
 /// VS Code, VS Code extensions.
 /// </summary>
 public sealed class SetupRunner
@@ -23,7 +24,7 @@ public sealed class SetupRunner
     private const string SystemWide = "already installed system-wide";
 
     private static readonly IdeProduct[] ProductOrder =
-        [IdeProduct.NodeJs, IdeProduct.Rider, IdeProduct.WebStorm, IdeProduct.VsCode];
+        [IdeProduct.NodeJs, IdeProduct.Rider, IdeProduct.WebStorm, IdeProduct.IntelliJ, IdeProduct.DataGrip, IdeProduct.VsCode];
 
     private readonly ReleasesCatalogClient _dotnetCatalog;
     private readonly SdkInstaller _sdkInstaller;
@@ -37,6 +38,8 @@ public sealed class SetupRunner
     private readonly VsCodeExtensionManager _extensions;
     private readonly PiAgentManager _pi;
     private readonly SystemToolDetector _systemTools;
+    private readonly NpmGlobalPackages _npmPackages;
+    private readonly DotnetToolPackages _dotnetTools;
 
     public SetupRunner(
         ReleasesCatalogClient dotnetCatalog,
@@ -50,8 +53,12 @@ public sealed class SetupRunner
         StateManager state,
         VsCodeExtensionManager extensions,
         PiAgentManager pi,
-        SystemToolDetector systemTools)
+        SystemToolDetector systemTools,
+        NpmGlobalPackages npmPackages,
+        DotnetToolPackages dotnetTools)
     {
+        _npmPackages = npmPackages;
+        _dotnetTools = dotnetTools;
         _systemTools = systemTools;
         _dotnetCatalog = dotnetCatalog;
         _sdkInstaller = sdkInstaller;
@@ -89,6 +96,9 @@ public sealed class SetupRunner
                 () => DotnetAsync(request.Dotnet.Value, request.DryRun, request.IgnoreSystemInstalls, output, ct), ct));
         }
 
+        // .NET tools need the SDK, so they run right after it.
+        await RunPackagesAsync(PackageKind.DotnetTool, request, output, results, ct);
+
         var vsCodeFromSystem = false;
         foreach (var product in ProductOrder)
         {
@@ -115,6 +125,8 @@ public sealed class SetupRunner
                     results.Add(await RunStepAsync("pi model", output,
                         () => PiModelAsync(request.PiModel, request.DryRun, ct), ct));
                 }
+
+                await RunPackagesAsync(PackageKind.Npm, request, output, results, ct);
             }
         }
 
@@ -125,6 +137,67 @@ public sealed class SetupRunner
                 results.Add(result);
             }
         }
+    }
+
+    private async Task RunPackagesAsync(
+        PackageKind kind, SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct)
+    {
+        IGlobalPackageManager manager = kind == PackageKind.Npm ? _npmPackages : _dotnetTools;
+        // In a dry run, the toolchain may come from an earlier step of the same run.
+        var toolchainInThisRun = kind == PackageKind.Npm
+            ? request.Products.ContainsKey(IdeProduct.NodeJs)
+            : request.Dotnet.HasValue;
+        foreach (var package in request.Packages.Where(p => p.Kind == kind))
+        {
+            results.Add(await RunStepAsync($"{manager.DisplayKind} {package.Id}", output,
+                () => PackageAsync(manager, package, request.DryRun, toolchainInThisRun, ct), ct));
+        }
+    }
+
+    /// <summary>
+    /// One global package (npm package or .NET tool): install, update or downgrade to the resolved
+    /// version; skipped when exactly that version is installed.
+    /// </summary>
+    private static async Task<StepResult> PackageAsync(
+        IGlobalPackageManager manager, PackageRequest package, bool dryRun, bool toolchainInThisRun, CancellationToken ct)
+    {
+        var step = $"{manager.DisplayKind} {package.Id}";
+        var spec = package.Version switch
+        {
+            LatestVersion => "latest",
+            SpecificVersion specific => specific.Version,
+        };
+
+        if (manager.MissingToolchain is { } missing)
+        {
+            return dryRun && toolchainInThisRun
+                ? new StepSucceeded(step, $"would install {spec} once the toolchain of this run is installed")
+                : new StepFailed(step, missing);
+        }
+
+        var target = await manager.ResolveVersionAsync(package.Id, spec, ct);
+        var installed = manager.InstalledVersion(package.Id);
+        var same = string.Equals(installed, target, StringComparison.OrdinalIgnoreCase);
+
+        if (dryRun)
+        {
+            return new StepSucceeded(step, same
+                ? $"{target} already installed"
+                : installed is null ? $"would install {target}" : $"would change {installed} → {target}");
+        }
+
+        if (same)
+        {
+            await manager.EnsureOnPathAsync(ct);
+
+            return new StepSkipped(step, $"{target} already installed ({manager.BinDir})");
+        }
+
+        await manager.InstallAsync(package.Id, target, ct);
+
+        return new StepSucceeded(step, installed is null
+            ? $"installed {target} in {manager.BinDir}"
+            : $"changed {installed} → {target} ({manager.BinDir})");
     }
 
     private static async Task<StepResult> RunStepAsync(
@@ -206,12 +279,12 @@ public sealed class SetupRunner
         {
             if (installed.IsActive)
             {
-                return new StepSkipped(Step, $"{release.Version} already installed and active");
+                return new StepSkipped(Step, $"{release.Version} already installed and active ({installed.InstallPath})");
             }
 
             await _sdkSwitcher.SwitchDefaultAsync(installed, ct);
 
-            return new StepSucceeded(Step, $"{release.Version} already installed; made it the default");
+            return new StepSucceeded(Step, $"{release.Version} already installed; made it the default ({installed.InstallPath})");
         }
 
         await _sdkInstaller.InstallAsync(release, new ConsoleProgress(output), ct);
@@ -220,7 +293,7 @@ public sealed class SetupRunner
             string.Equals(s.Version, release.Version, StringComparison.OrdinalIgnoreCase));
         await _sdkSwitcher.SwitchDefaultAsync(fresh, ct);
 
-        return new StepSucceeded(Step, $"installed {release.Version} and made it the default");
+        return new StepSucceeded(Step, $"installed {release.Version} in {fresh.InstallPath} and made it the default");
     }
 
     /// <summary><c>11</c> / <c>11.0</c> select a channel; <c>11.0.100</c> an exact SDK in channel 11.0.</summary>
@@ -278,17 +351,17 @@ public sealed class SetupRunner
                 // Also repairs a removed PATH entry (Node.js) on re-runs.
                 await _ideInstaller.EnsurePathEntryAsync(product, ct);
 
-                return new StepSkipped(step, $"{release.Version} already installed and active");
+                return new StepSkipped(step, $"{release.Version} already installed and active ({installed.InstallPath})");
             }
 
             await _ideInstaller.ActivateAsync(installed, ct);
 
-            return new StepSucceeded(step, $"{release.Version} already installed; made it active");
+            return new StepSucceeded(step, $"{release.Version} already installed; made it active ({installed.InstallPath})");
         }
 
-        await _ideInstaller.InstallAsync(release, new ConsoleProgress(output), ct);
+        var installedDir = await _ideInstaller.InstallAsync(release, new ConsoleProgress(output), ct);
 
-        return new StepSucceeded(step, $"installed {release.Version}");
+        return new StepSucceeded(step, $"installed {release.Version} in {installedDir}");
     }
 
     private async Task<StepResult> PiAsync(VersionRequest version, bool dryRun, bool ignoreSystem, CancellationToken ct)
@@ -321,14 +394,14 @@ public sealed class SetupRunner
             // Also repairs the PATH entry, e.g. after an earlier run was interrupted.
             await _pi.EnsureOnPathAsync(ct);
 
-            return new StepSkipped(Step, $"{target} already installed");
+            return new StepSkipped(Step, $"{target} already installed ({_pi.BinDir})");
         }
 
         await _pi.InstallAsync(target, ct);
 
         return new StepSucceeded(Step, installed is null
             ? $"installed {target} ({_pi.BinDir} is on PATH)"
-            : $"updated {installed} → {target}");
+            : $"updated {installed} → {target} ({_pi.BinDir})");
     }
 
     private static async Task<StepResult> PiModelAsync(PiModelConfig config, bool dryRun, CancellationToken ct)

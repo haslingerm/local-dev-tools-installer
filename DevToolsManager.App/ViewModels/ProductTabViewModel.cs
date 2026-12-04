@@ -53,7 +53,15 @@ public abstract partial class ProductTabViewModel : ViewModelBase
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatusLabel))]
     [NotifyPropertyChangedFor(nameof(NavSubtitle))]
+    [NotifyPropertyChangedFor(nameof(ShowOpenButton))]
     private string? _installedVersion;
+
+    /// <summary>Directory of the installed (active) version; empty when none is installed here.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInstalledLocation))]
+    private string _installedLocation = "";
+
+    public bool HasInstalledLocation => InstalledLocation.Length > 0;
 
     /// <summary>Installations of this product that this tool did not create (package manager, Toolbox, ...).</summary>
     [ObservableProperty]
@@ -129,7 +137,8 @@ public abstract partial class ProductTabViewModel : ViewModelBase
         || Status == ProductInstallStatus.NeedsUpdate
         || Status == ProductInstallStatus.Failed;
 
-    public bool ShowOpenButton => SupportsOpen && Status == ProductInstallStatus.UpToDate;
+    /// <summary>Whenever a version is installed here — also while an update is available.</summary>
+    public bool ShowOpenButton => SupportsOpen && InstalledVersion is not null && !IsInstalling;
 
     public string InstallButtonLabel
     {
@@ -247,7 +256,7 @@ public abstract partial class ProductTabViewModel : ViewModelBase
             await PerformInstallAsync(progress, ct);
             InstalledVersion = LatestVersion;
             Status = ProductInstallStatus.UpToDate;
-            ToastMessage = "Installed successfully.";
+            ToastMessage = HasInstalledLocation ? $"Installed successfully in {InstalledLocation}." : "Installed successfully.";
         }
         catch (OperationCanceledException)
         {

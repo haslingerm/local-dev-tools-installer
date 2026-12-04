@@ -16,6 +16,8 @@ public enum SystemTool
     Pi,
     Rider,
     WebStorm,
+    IntelliJ,
+    DataGrip,
     VsCode,
 }
 
@@ -134,6 +136,8 @@ public sealed class SystemToolDetector
     {
         IdeProduct.Rider => SystemTool.Rider,
         IdeProduct.WebStorm => SystemTool.WebStorm,
+        IdeProduct.IntelliJ => SystemTool.IntelliJ,
+        IdeProduct.DataGrip => SystemTool.DataGrip,
         IdeProduct.VsCode => SystemTool.VsCode,
         IdeProduct.NodeJs => SystemTool.NodeJs,
         _ => throw new ArgumentOutOfRangeException(nameof(product), product, null),
@@ -147,8 +151,10 @@ public sealed class SystemToolDetector
             SystemTool.DotnetSdk => DetectDotnet(),
             SystemTool.NodeJs => await DetectNodeAsync(ct),
             SystemTool.Pi => DetectPi(),
-            SystemTool.Rider => DetectJetBrains(IdeProductInfo.Code(IdeProduct.Rider)),
-            SystemTool.WebStorm => DetectJetBrains(IdeProductInfo.Code(IdeProduct.WebStorm)),
+            SystemTool.Rider => DetectJetBrains(IdeProduct.Rider),
+            SystemTool.WebStorm => DetectJetBrains(IdeProduct.WebStorm),
+            SystemTool.IntelliJ => DetectJetBrains(IdeProduct.IntelliJ),
+            SystemTool.DataGrip => DetectJetBrains(IdeProduct.DataGrip),
             SystemTool.VsCode => await DetectVsCodeAsync(ct),
             _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null),
         };
@@ -306,15 +312,16 @@ public sealed class SystemToolDetector
         return null;
     }
 
-    private IReadOnlyList<SystemInstall> DetectJetBrains(string productCode)
+    private IReadOnlyList<SystemInstall> DetectJetBrains(IdeProduct product)
     {
+        var codes = IdeProductInfo.InstalledProductCodes(product);
         var result = new List<SystemInstall>();
         foreach (var root in _paths.JetBrainsRoots)
         {
             foreach (var productInfo in FindFiles(root, "product-info.json", JetBrainsSearchDepth))
             {
                 var info = ReadJetBrainsProductInfo(productInfo);
-                if (info is { } i && string.Equals(i.ProductCode, productCode, StringComparison.OrdinalIgnoreCase))
+                if (info is { } i && codes.Contains(i.ProductCode, StringComparer.OrdinalIgnoreCase))
                 {
                     result.Add(new SystemInstall(i.Version, Path.GetDirectoryName(productInfo)!));
                 }
