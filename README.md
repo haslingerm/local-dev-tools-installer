@@ -64,13 +64,16 @@ by other means).
 - **pi page** — install/update pi and configure its model: base URL, model name and provider id
   are shown and editable; the API key has its own field, so a scripted setup can prepare
   everything else and users only paste their key.
-- **Cleanup** — remove old versions; active versions are protected (headless: `cleanup`).
+- **Cleanup** — remove versions with two clicks (*Remove*, then *Confirm?*); removing the active
+  version switches to the newest other one (headless: `cleanup` removes all inactive versions).
   *Remove everything* removes all that this tool installed and changed, also the active versions
   (headless: `cleanup --all`), e.g. at the end of an exam.
 
 Every installed IDE has an **Open** button on its page and on the Overview.
 
 ![Node.js page: a system-wide Node.js is detected and shown before installing](docs/screenshots/nodejs.png)
+
+![Cleanup page: managed versions with their size, and Remove everything](docs/screenshots/cleanup.png)
 
 ## Setup blocks (class setup)
 
@@ -201,7 +204,7 @@ desktop session at the next login, and by the IDE launchers of this tool right a
 ### Cleanup (e.g. after an exam)
 
 ```text
-DevToolsManager cleanup                    remove inactive versions (like the Cleanup page)
+DevToolsManager cleanup                    remove all inactive versions (active versions stay)
 DevToolsManager cleanup --all              remove everything this tool installed and changed
 DevToolsManager cleanup --all --force      ... and end programs still running from the install location
 ```

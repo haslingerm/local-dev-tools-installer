@@ -10,7 +10,7 @@
             <TextBlock Text="Cleanup" FontSize="22" FontWeight="SemiBold"/>
             <TextBlock TextWrapping="Wrap"
                        Foreground="{DynamicResource SystemControlForegroundBaseMediumBrush}"
-                       Text="Reclaim disk space by removing managed installs you no longer need. Active versions and system installs are protected."/>
+                       Text="Reclaim disk space by removing managed installs you no longer need (two clicks: Remove, then Confirm). Removing the active version switches to the newest other one. System-wide installations are not touched."/>
             <Border Margin="0,12,0,0" Padding="12" CornerRadius="6"
                     Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
                 <StackPanel Spacing="8">
@@ -47,7 +47,7 @@
         </StackPanel>
 
         <ScrollViewer>
-            <ItemsControl ItemsSource="{Binding Groups}">
+            <ItemsControl ItemsSource="{Binding Groups}" IsEnabled="{Binding CanRemoveVersions}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:CleanupGroupViewModel">
                         <StackPanel Margin="0,0,0,16">

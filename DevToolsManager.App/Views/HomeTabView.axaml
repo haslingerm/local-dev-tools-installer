@@ -79,7 +79,7 @@
             <StackPanel Spacing="8">
                 <TextBlock Text="Cleaning up" FontSize="16" FontWeight="SemiBold"/>
                 <TextBlock TextWrapping="Wrap"
-                           Text="The Cleanup page lists what this tool installed and how much disk space each version uses. Remove old versions you no longer need. The currently active version is protected from accidental deletion."/>
+                           Text="The Cleanup page lists what this tool installed and how much disk space each version uses. Remove versions you no longer need with two clicks (Remove, then Confirm). Removing the active version switches to the newest other one."/>
             </StackPanel>
 
             <StackPanel Spacing="8">

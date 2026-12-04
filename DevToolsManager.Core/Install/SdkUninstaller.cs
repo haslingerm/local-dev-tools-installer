@@ -41,6 +41,23 @@ public sealed class SdkUninstaller
                 $"Refusing to uninstall '{sdk.InstallPath}': path is outside the managed install root.");
         }
 
+        try
+        {
+            var dotnetExe = Path.Combine(sdk.InstallPath, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+            await _runner.RunAsync(dotnetExe, ["build-server", "shutdown"], 15, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // best-effort: free locked files
+        }
+
+        // Refuse before changing anything (e.g. 'dotnet run' / 'dotnet watch' still running from
+        // this SDK): the delete would fail half-way, with the active version already switched.
+        if (RunningProcesses.Describe(sdk.InstallPath) is { } running)
+        {
+            throw new InvalidOperationException($"still running: {running}. Close it first.");
+        }
+
         UninstallOutcome outcome = new ActiveUnchanged();
 
         if (_stateManager.Load().ActiveVersion == sdk.Version)
@@ -56,16 +73,6 @@ public sealed class SdkUninstaller
                 await SwitchToStubAsync(ct);
                 outcome = new ActiveCleared();
             }
-        }
-
-        try
-        {
-            var dotnetExe = Path.Combine(sdk.InstallPath, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-            await _runner.RunAsync(dotnetExe, ["build-server", "shutdown"], 15, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            // best-effort: free locked files
         }
 
         await Task.Delay(500, ct);

@@ -9,8 +9,8 @@ using DevToolsManager.Core.Util;
 namespace DevToolsManager.Core.Setup;
 
 /// <summary>
-/// Headless cleanup. <see cref="RemoveOldVersionsAsync" /> does what the Cleanup page does for
-/// every product (inactive versions go, active ones stay). <see cref="RemoveAllAsync" /> removes
+/// Headless cleanup. <see cref="RemoveOldVersionsAsync" /> removes every product's inactive
+/// versions (active ones stay). <see cref="RemoveAllAsync" /> removes
 /// everything this tool installed and changed — e.g. at the end of an exam: all versions, global
 /// packages, shortcuts, PATH / DOTNET_ROOT / terminal hooks and the npm prefix. Sideload archives
 /// (put there by a teacher) and the settings of the tools themselves (IDE settings, pi's model

@@ -9,7 +9,7 @@ public static class HelpText
           DevToolsManager                      Open the desktop UI.
           DevToolsManager setup [options]      Install / activate tools without UI (scriptable).
           DevToolsManager status               Show what is installed and active.
-          DevToolsManager cleanup [--dry-run]  Remove inactive versions (like the Cleanup page).
+          DevToolsManager cleanup [--dry-run]  Remove inactive versions (active ones stay).
           DevToolsManager cleanup --all [--force] [--dry-run]
                                                Remove everything this tool installed and changed (all
                                                versions, packages, shortcuts, PATH and terminal setup),

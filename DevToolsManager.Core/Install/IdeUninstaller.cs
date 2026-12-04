@@ -39,6 +39,14 @@ public sealed class IdeUninstaller
         var slug = IdeProductInfo.Slug(ide.Product);
         var code = IdeProductInfo.Code(ide.Product);
 
+        // Refuse before changing anything: deleting a running IDE / node / VS Code fails half-way on
+        // Windows (locked files) and crashes it on Linux, and the active link / shortcut would
+        // already be switched or gone.
+        if (RunningProcesses.Describe(ide.InstallPath) is { } running)
+        {
+            throw new InvalidOperationException($"still running: {running}. Close it first.");
+        }
+
         UninstallOutcome outcome = new ActiveUnchanged();
         var wasActive = _stateManager.Load().ActiveIdes.TryGetValue(code, out var activeVer)
                         && string.Equals(activeVer, ide.Version, StringComparison.OrdinalIgnoreCase);

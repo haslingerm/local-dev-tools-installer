@@ -28,8 +28,8 @@ public sealed partial class CleanupGroupViewModel : ViewModelBase
 
 /// <summary>
 /// Lists managed installs (SDKs + IDEs) grouped per product, with lazy size
-/// computation and per-row removal. Active versions surface a dimmed button
-/// with tooltip — never a one-click removal of the active.
+/// computation and per-row removal (two clicks; removing the active version
+/// switches to the newest other one).
 /// </summary>
 public sealed partial class CleanupTabViewModel : ViewModelBase
 {
@@ -40,8 +40,8 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     private readonly StateManager _stateManager;
     private readonly CleanupService _cleanup;
 
-    /// <summary>Raised after "Remove everything" ran, so the other pages can refresh.</summary>
-    public event EventHandler? RemovedEverything;
+    /// <summary>Raised after a removal (a version or everything), so the other pages and the sidebar can refresh.</summary>
+    public event EventHandler? Removed;
 
     /// <summary>First click on "Remove everything" arms it; the second (within a few seconds) runs it.</summary>
     [ObservableProperty]
@@ -49,8 +49,17 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     private bool _isConfirmingRemoveAll;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanRemoveAll))]
     private bool _isRemovingAll;
+
+    /// <summary>
+    /// A removal (one version or everything) is running. Removals run one at a time: the commands
+    /// allow concurrent executions (see <see cref="RemoveAsync" />), so this is what keeps two
+    /// uninstalls from deleting / relinking the same product at once.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRemoveAll))]
+    [NotifyPropertyChangedFor(nameof(CanRemoveVersions))]
+    private bool _isBusy;
 
     /// <summary>End programs (IDEs, node, ...) still running from the install location.</summary>
     [ObservableProperty]
@@ -61,7 +70,10 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
 
     private CancellationTokenSource? _removeAllConfirmCts;
 
-    public bool CanRemoveAll => !IsRemovingAll;
+    public bool CanRemoveAll => !IsBusy;
+
+    /// <summary>The version rows are disabled while a removal runs (also rows rebuilt by a refresh meanwhile).</summary>
+    public bool CanRemoveVersions => !IsBusy;
 
     public string RemoveAllLabel => IsConfirmingRemoveAll ? "Click again to remove everything" : "Remove everything…";
 
@@ -192,24 +204,32 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     /// <summary>
     /// Removes everything this tool installed and changed (like <c>cleanup --all</c>): all versions,
     /// global packages, shortcuts, PATH / terminal setup. Two clicks, like the per-row removal.
+    /// AllowConcurrentExecutions: the first click's command keeps running while it waits for the
+    /// confirming second click, and the toolkit disables a running async command (and so its
+    /// button), which made the second click impossible. Re-entry is guarded by IsBusy.
     /// </summary>
-    [RelayCommand]
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RemoveAllAsync()
     {
-        if (IsRemovingAll)
+        if (IsBusy)
         {
             return;
         }
 
         if (!IsConfirmingRemoveAll)
         {
-            _removeAllConfirmCts?.Cancel();
-            _removeAllConfirmCts = new CancellationTokenSource();
+            DisarmRemoveAll();
+            var cts = new CancellationTokenSource();
+            _removeAllConfirmCts = cts;
             IsConfirmingRemoveAll = true;
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(4), _removeAllConfirmCts.Token);
-                IsConfirmingRemoveAll = false;
+                await Task.Delay(TimeSpan.FromSeconds(4), cts.Token);
+                // Only this arming's own timeout disarms (not a newer arming).
+                if (ReferenceEquals(_removeAllConfirmCts, cts))
+                {
+                    DisarmRemoveAll();
+                }
             }
             catch (OperationCanceledException)
             {
@@ -219,9 +239,9 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
             return;
         }
 
-        _removeAllConfirmCts?.Cancel();
-        IsConfirmingRemoveAll = false;
+        DisarmRemoveAll();
         DisarmConfirmation();
+        IsBusy = true;
         IsRemovingAll = true;
         StatusMessage = "";
         RemoveAllLog = "";
@@ -243,9 +263,32 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         finally
         {
             IsRemovingAll = false;
-            await RefreshAsync(CancellationToken.None);
-            RemovedEverything?.Invoke(this, EventArgs.Empty);
+            IsBusy = false;
+            await RefreshAfterRemovalAsync();
         }
+    }
+
+    private void DisarmRemoveAll()
+    {
+        _removeAllConfirmCts?.Cancel();
+        _removeAllConfirmCts?.Dispose();
+        _removeAllConfirmCts = null;
+        IsConfirmingRemoveAll = false;
+    }
+
+    /// <summary>Reloads this page and tells the other pages (sidebar versions, Overview) to reload.</summary>
+    private async Task RefreshAfterRemovalAsync()
+    {
+        try
+        {
+            await RefreshAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage += $" (Reloading the list failed: {ex.Message})";
+        }
+
+        Removed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Collects the cleanup's output lines on the UI thread.</summary>
@@ -254,10 +297,18 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         public void WriteLine(string line) => Avalonia.Threading.Dispatcher.UIThread.Post(() => append(line));
     }
 
-    [RelayCommand]
+    /// <summary>
+    /// Two clicks: "Remove", then "Confirm?". Removing the active version is allowed: the
+    /// uninstaller switches to the newest other version, or clears it if none is left. Refused
+    /// while a program runs from the version's folder. One removal at a time (<see cref="IsBusy" />).
+    /// AllowConcurrentExecutions: as with <see cref="RemoveAllAsync"/>, the first click's command
+    /// is still running (waiting for the confirmation) when the second click comes, and this one
+    /// command is shared by every row, so without it all Remove buttons were greyed out.
+    /// </summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task RemoveAsync(CleanupItemViewModel item)
     {
-        if (item.IsActive || item.IsRemoving)
+        if (item.IsRemoving || IsBusy)
         {
             return;
         }
@@ -270,6 +321,8 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
 
         // Second click within the window → real removal.
         DisarmConfirmation();
+        DisarmRemoveAll();
+        IsBusy = true;
         item.IsRemoving = true;
         item.StatusMessage = "Removing…";
         StatusMessage = "";
@@ -288,14 +341,18 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
             {
                 ActiveUnchanged => $"Removed {item.Version}.",
                 ActiveSwitched switched => $"Removed {item.Version}; {switched.Version} is now active.",
-                ActiveCleared => $"Removed {item.Version}; no other version is left.",
+                ActiveCleared => $"Removed {item.Version}; no other version installed by this tool is left.",
             };
-            await RefreshAsync(CancellationToken.None);
         }
         catch (Exception ex)
         {
-            item.StatusMessage = $"Failed: {ex.Message}";
-            item.IsRemoving = false;
+            StatusMessage = $"{item.Version} was not removed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+            // Also after a failure: the active version may have been switched before the delete failed.
+            await RefreshAfterRemovalAsync();
         }
     }
 
@@ -307,14 +364,20 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
     private async Task ArmConfirmationAsync(CleanupItemViewModel item)
     {
         DisarmConfirmation();
-        _confirmCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _confirmCts = cts;
         _confirmingItem = item;
         item.IsConfirming = true;
 
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(2), _confirmCts.Token);
-            DisarmConfirmation();
+            await Task.Delay(TimeSpan.FromSeconds(2), cts.Token);
+            // Only this arming's own timeout disarms: its continuation may run just after another
+            // row was armed.
+            if (ReferenceEquals(_confirmCts, cts))
+            {
+                DisarmConfirmation();
+            }
         }
         catch (OperationCanceledException)
         {

@@ -46,9 +46,11 @@ public partial class CleanupItemViewModel : ViewModelBase
         _ => $"{SizeBytes / 1_073_741_824.0:F2} GB",
     };
 
-    public bool CanRemove => !IsActive && !IsRemoving;
+    public bool CanRemove => !IsRemoving;
 
     public string RemoveLabel => IsConfirming ? "Confirm?" : "Remove";
 
-    public string ActiveTooltip => IsActive ? "This is the active version." : "";
+    public string ActiveTooltip => IsActive
+        ? "This is the active version: removing it switches to the newest other version (if any)."
+        : "";
 }
