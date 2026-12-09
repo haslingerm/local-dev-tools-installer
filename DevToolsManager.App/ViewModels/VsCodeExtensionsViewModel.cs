@@ -65,7 +65,16 @@ public sealed partial class VsCodeExtensionsViewModel : ViewModelBase
     private async Task RefreshAsync()
     {
         var previous = SelectedInstallation?.CliPath;
-        Installations = new ObservableCollection<VsCodeInstallation>(_manager.DetectInstallations());
+        try
+        {
+            Installations = new ObservableCollection<VsCodeInstallation>(_manager.DetectInstallations());
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not look for VS Code: {ex.Message}";
+            return;
+        }
+
         OnPropertyChanged(nameof(HasMultipleInstallations));
         OnPropertyChanged(nameof(CanChangeInstallation));
         _suppressSelectionLoad = true;

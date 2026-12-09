@@ -49,6 +49,22 @@ public static class AtomicFile
         }
     }
 
+    public static async Task WriteAllBytesAsync(string path, byte[] content, CancellationToken ct = default)
+    {
+        var tmp = TempPathFor(path);
+        try
+        {
+            await File.WriteAllBytesAsync(tmp, content, ct);
+            CopyUnixMode(path, tmp);
+            ReplaceWithRetry(tmp, path);
+        }
+        catch
+        {
+            TryDelete(tmp);
+            throw;
+        }
+    }
+
     public static void WriteAllText(string path, string content)
     {
         var tmp = TempPathFor(path);

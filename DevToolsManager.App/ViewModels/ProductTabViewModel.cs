@@ -193,12 +193,14 @@ public abstract partial class ProductTabViewModel : ViewModelBase
         {
             await LoadStateAsync(ct);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // ignore
         }
         catch (Exception ex)
         {
+            // Also an HttpClient timeout (a TaskCanceledException nobody asked for) with no cached
+            // catalog: ignoring it left the page on "Loading…" for good.
             Status = ProductInstallStatus.CatalogUnavailable;
             ErrorMessage = ex.Message;
         }
@@ -258,7 +260,7 @@ public abstract partial class ProductTabViewModel : ViewModelBase
             Status = ProductInstallStatus.UpToDate;
             ToastMessage = HasInstalledLocation ? $"Installed successfully in {InstalledLocation}." : "Installed successfully.";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             Status = ProductInstallStatus.Failed;
             ErrorMessage = "Cancelled.";

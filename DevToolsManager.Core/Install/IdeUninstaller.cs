@@ -81,7 +81,7 @@ public sealed class IdeUninstaller
             }
         }
 
-        Directory.Delete(ide.InstallPath, true);
+        DirectoryTree.DeleteInstall(ide.InstallPath);
 
         return outcome;
     }

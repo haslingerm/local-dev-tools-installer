@@ -51,9 +51,10 @@ public sealed class IdeSmokeTest
 
         // The catalog's `build` field omits the product prefix (e.g. "261.23567.144"),
         // while build.txt in the archive includes it ("RD-261.23567.144").
-        // Substring match handles both cases without needing per-product knowledge.
+        // Accept exactly the build, with or without a "XX-" product prefix — a plain substring
+        // match let "261.23567.14" pass for "261.23567.144".
         // Unmatched sideloads have no expected build (""), which matches any build.txt.
-        if (!actual.Contains(expectedBuild, StringComparison.OrdinalIgnoreCase))
+        if (!MatchesBuild(actual, expectedBuild))
         {
             return new SmokeTestFailed(
                 $"build.txt mismatch. Expected to contain '{expectedBuild}', got '{actual}'.");
@@ -61,6 +62,11 @@ public sealed class IdeSmokeTest
 
         return new SmokeTestPassed(actual);
     }
+
+    internal static bool MatchesBuild(string actual, string expectedBuild) =>
+        expectedBuild.Length == 0 ||
+        actual.Equals(expectedBuild, StringComparison.OrdinalIgnoreCase) ||
+        actual.EndsWith("-" + expectedBuild, StringComparison.OrdinalIgnoreCase);
 
     private static async Task<SmokeTestResult> TestVsCodeAsync(
         string ideRoot,

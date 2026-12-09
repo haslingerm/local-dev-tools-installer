@@ -153,7 +153,7 @@ public sealed class CleanupService
             results.Add(await StepAsync(output, Path.GetFileName(dir), dryRun,
                 keep is null ? dir : $"{dir}; the running Dev Tools Manager stays until it is closed", () =>
                 {
-                    DeleteTree(dir, keep);
+                    DirectoryTree.Delete(dir, keep);
                     return Task.CompletedTask;
                 }));
         }
@@ -181,37 +181,6 @@ public sealed class CleanupService
         }
 
         return results;
-    }
-
-    /// <summary>Deletes a tree without following links (junctions to system SDKs stay untouched).</summary>
-    private static void DeleteTree(string dir, string? keep = null)
-    {
-        foreach (var entry in Directory.EnumerateFileSystemEntries(dir, "*", SearchOption.TopDirectoryOnly))
-        {
-            if (FileSystemLinks.IsLink(entry))
-            {
-                FileSystemLinks.RemoveLink(entry);
-            }
-            else if (Directory.Exists(entry))
-            {
-                DeleteTree(entry, keep);
-            }
-            else if (keep is not null && string.Equals(Path.GetFullPath(entry), Path.GetFullPath(keep),
-                         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-            {
-                continue;
-            }
-            else
-            {
-                File.SetAttributes(entry, FileAttributes.Normal); // read-only files (git objects, npm)
-                File.Delete(entry);
-            }
-        }
-
-        if (keep is null || !Directory.EnumerateFileSystemEntries(dir).Any())
-        {
-            Directory.Delete(dir);
-        }
     }
 
     private static void DisposeAll(List<System.Diagnostics.Process> processes)

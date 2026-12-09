@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Net;
 using System.Security.Cryptography;
 using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Tests.TestSupport;
+using DevToolsManager.Core.Util;
 
 namespace DevToolsManager.Core.Tests;
 
@@ -168,5 +170,168 @@ public sealed class ProductInstallerTests
         using var stream = File.OpenRead(path);
 
         return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    [Fact]
+    public async Task InstallAsync_StallingDownloadFailsAfterARetry()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StreamContent(new StallingStream()),
+        });
+        var installer = new ProductInstaller(new HttpClient(handler), platform);
+        var (previousStall, previousRetries) = (ProductInstaller.StallTimeout, ProductInstaller.RetryDelays);
+        ProductInstaller.StallTimeout = TimeSpan.FromMilliseconds(300);
+        ProductInstaller.RetryDelays = [TimeSpan.Zero];
+        try
+        {
+            var ex = await Assert.ThrowsAsync<TimeoutException>(() => installer.InstallAsync(
+                Request(temp, "ab", true), null, TestContext.Current.CancellationToken));
+            Assert.Contains("stalled", ex.Message);
+            Assert.Equal(2, handler.Requests); // retried once, then gave up
+        }
+        finally
+        {
+            (ProductInstaller.StallTimeout, ProductInstaller.RetryDelays) = (previousStall, previousRetries);
+        }
+
+        Assert.Empty(Directory.GetFiles(platform.CacheDir));
+    }
+
+    [Fact]
+    public async Task InstallAsync_RetriesServerErrorsButNotNotFound()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var archive = CreateTarGz(temp, ("hello.txt", "hi"));
+        var bytes = await File.ReadAllBytesAsync(archive, TestContext.Current.CancellationToken);
+        var calls = 0;
+        var flaky = new StubHttpHandler(_ => ++calls == 1
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : StubHttpHandler.Ok(bytes));
+        var missing = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        var previous = ProductInstaller.RetryDelays;
+        ProductInstaller.RetryDelays = [TimeSpan.Zero, TimeSpan.Zero];
+        try
+        {
+            await new ProductInstaller(new HttpClient(flaky), platform).InstallAsync(
+                Request(temp, Convert.ToHexString(SHA256.HashData(bytes)), true), null, TestContext.Current.CancellationToken);
+            await Assert.ThrowsAsync<HttpRequestException>(() => new ProductInstaller(new HttpClient(missing), platform)
+                .InstallAsync(Request(temp, "ab", true) with { TargetInstallDir = temp.Combine("sdks", "2.0.0") },
+                    null, TestContext.Current.CancellationToken));
+        }
+        finally
+        {
+            ProductInstaller.RetryDelays = previous;
+        }
+
+        Assert.Equal(2, flaky.Requests);
+        Assert.Equal(1, missing.Requests);
+    }
+
+    [Fact]
+    public async Task InstallAsync_DownloadWithWrongHashLeavesNothingBehind()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var installer = new ProductInstaller(
+            new HttpClient(new StubHttpHandler(_ => StubHttpHandler.Ok(new byte[4096]))), platform);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => installer.InstallAsync(
+            Request(temp, Convert.ToHexString(SHA256.HashData([1, 2, 3])), true), null, TestContext.Current.CancellationToken));
+
+        Assert.Contains("Hash mismatch", ex.Message);
+        Assert.Empty(Directory.GetFiles(platform.CacheDir));
+        Assert.False(Directory.Exists(temp.Combine("sdks", "1.0.0")));
+    }
+
+    [Fact]
+    public async Task InstallAsync_VerifiesTheDownloadWhileStreaming()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var archive = CreateTarGz(temp, ("hello.txt", "hi"));
+        var bytes = await File.ReadAllBytesAsync(archive, TestContext.Current.CancellationToken);
+        var installer = new ProductInstaller(new HttpClient(new StubHttpHandler(_ => StubHttpHandler.Ok(bytes))), platform);
+
+        var installed = await installer.InstallAsync(
+            Request(temp, Convert.ToHexString(SHA256.HashData(bytes)), true), null, TestContext.Current.CancellationToken);
+
+        Assert.Equal("hi", await File.ReadAllTextAsync(Path.Combine(installed, "hello.txt"), TestContext.Current.CancellationToken));
+        Assert.Empty(Directory.GetFiles(platform.CacheDir));
+    }
+
+    [Fact]
+    public async Task InstallAsync_StagingDirSurvivesAConcurrentLeftoverSweep()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        // Like the .NET SDK tarballs: a "./" entry, whose (old) timestamp tar extraction restores
+        // on the staging directory itself.
+        var old = DateTimeOffset.UtcNow.AddDays(-30);
+        var archive = temp.Combine("sdk.tar.gz");
+        await using (var fs = File.Create(archive))
+        await using (var gz = new GZipStream(fs, CompressionLevel.Fastest))
+        await using (var writer = new TarWriter(gz, TarEntryFormat.Pax))
+        {
+            await writer.WriteEntryAsync(new PaxTarEntry(TarEntryType.Directory, "./") { ModificationTime = old },
+                TestContext.Current.CancellationToken);
+            await writer.WriteEntryAsync(new PaxTarEntry(TarEntryType.RegularFile, "./dotnet")
+            {
+                ModificationTime = old,
+                DataStream = new MemoryStream("x"u8.ToArray()),
+            }, TestContext.Current.CancellationToken);
+        }
+
+        var hash = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(archive, TestContext.Current.CancellationToken)));
+        var request = new InstallRequest(
+            "https://example.invalid/sdk.tar.gz",
+            "sdk.tar.gz",
+            hash,
+            HashAlgorithmName.SHA256,
+            0,
+            true,
+            archive,
+            temp.Combine("sdks", "1.0.0"),
+            (staging, _) =>
+            {
+                // Another install of the same product starts meanwhile and sweeps leftovers.
+                DirectoryTree.SweepLeftovers(Path.GetDirectoryName(staging)!, TimeSpan.FromDays(1));
+
+                return Task.FromResult<SmokeTestResult>(File.Exists(Path.Combine(staging, "dotnet"))
+                    ? new SmokeTestPassed("ok")
+                    : new SmokeTestFailed("the staging directory was swept away"));
+            });
+
+        var installed = await new ProductInstaller(new HttpClient(), platform)
+            .InstallAsync(request, null, TestContext.Current.CancellationToken);
+
+        Assert.True(File.Exists(Path.Combine(installed, "dotnet")));
+    }
+
+    /// <summary>A response body that never delivers a byte.</summary>
+    private sealed class StallingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
     }
 }

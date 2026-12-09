@@ -135,7 +135,9 @@ public sealed partial class DotnetToolPackages : IGlobalPackageManager
         List<string> args = installed is null
             ? ["tool", "install", id, "--tool-path", BinDir, "--version", version]
             : ["tool", "update", id, "--tool-path", BinDir, "--version", version, "--allow-downgrade"];
-        var result = await _runner.RunAsync(dotnet, args, DotnetTimeoutSeconds, ct);
+        // Run outside any project: a global.json / NuGet.config in the current directory would
+        // otherwise pick the SDK and the package sources.
+        var result = await _runner.RunAsync(dotnet, args, DotnetTimeoutSeconds, ct, workingDirectory: BinDir);
         if (!result.Success)
         {
             throw new InvalidOperationException(

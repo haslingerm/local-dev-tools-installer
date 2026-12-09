@@ -52,7 +52,7 @@ public sealed class IdeInstaller
         // into a new directory and never touches what is running.
         if (Directory.Exists(targetInstallDir))
         {
-            EnsureNotRunning(release.Product, productRoot);
+            EnsureNotRunning(release.Product, targetInstallDir);
         }
 
         // Resolve the SHA-256 before kicking off the (much larger) archive download — fail fast
@@ -214,49 +214,17 @@ public sealed class IdeInstaller
     /// do not block, and neither do processes whose executable cannot be read: those belong to
     /// other users or run elevated, and cannot have been started from this user's install.
     /// </summary>
-    private static void EnsureNotRunning(IdeProduct product, string productRoot)
+    /// <summary>
+    /// Refuses to replace a version that something is running from. Only that version's directory
+    /// counts: another version of the product (e.g. a node of the previous release) may run on.
+    /// </summary>
+    private static void EnsureNotRunning(IdeProduct product, string installDir)
     {
-        foreach (var name in IdeProductInfo.ProcessNames(product))
+        if (RunningProcesses.Describe(installDir) is { } running)
         {
-            System.Diagnostics.Process[] processes;
-            try
-            {
-                processes = System.Diagnostics.Process.GetProcessesByName(name);
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or PlatformNotSupportedException)
-            {
-                continue; // best-effort detection; never block install due to a probe error.
-            }
-
-            foreach (var process in processes)
-            {
-                using (process)
-                {
-                    if (IsFromManagedInstall(process, productRoot))
-                    {
-                        throw new InvalidOperationException(
-                            $"{IdeProductInfo.DisplayName(product)} appears to be running. " +
-                            "Close it before installing or updating.");
-                    }
-                }
-            }
-        }
-    }
-
-    private static bool IsFromManagedInstall(System.Diagnostics.Process process, string productRoot)
-    {
-        try
-        {
-            var path = process.MainModule?.FileName;
-
-            return path is not null &&
-                   (PathSafety.IsInsideRoot(productRoot, PathSafety.ResolveRealPath(path)) ||
-                    PathSafety.IsInsideRoot(PathSafety.ResolveRealPath(productRoot), PathSafety.ResolveRealPath(path)));
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException
-                                       or NotSupportedException)
-        {
-            return false;
+            throw new InvalidOperationException(
+                $"{IdeProductInfo.DisplayName(product)} {Path.GetFileName(installDir)} is running ({running}). " +
+                "Close it before installing it again.");
         }
     }
 

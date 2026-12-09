@@ -1,9 +1,14 @@
 using System.Xml.Linq;
 using DevToolsManager.Cli;
+using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Models;
+using DevToolsManager.Core.Process;
 using DevToolsManager.Core.Setup;
+using DevToolsManager.Core.State;
 using DevToolsManager.Core.Tests.TestSupport;
+using DevToolsManager.Core.VsCode;
+using NSubstitute;
 
 namespace DevToolsManager.Core.Tests;
 
@@ -140,4 +145,31 @@ public sealed class JetBrainsTests
 
     [Fact]
     public void DefaultLicenseServer_IsValid() => Assert.True(JetBrainsLicenseServer.IsValid(JetBrainsLicenseServer.Default));
+
+    [Fact]
+    public async Task Locator_FindsManagedIdeInsideTheArchivesInnerDirectory()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Combine("data"));
+        var ideRoot = Directory.CreateDirectory(
+            Path.Combine(platform.IdeInstallRoot, "rider", "2026.1", "JetBrains Rider-2026.1")).FullName;
+        File.WriteAllText(Path.Combine(ideRoot, "build.txt"), "RD-261.1.1");
+        File.WriteAllText(Path.Combine(ideRoot, "product-info.json"),
+            """{"version":"2026.1","dataDirectoryName":"Rider2026.1"}""");
+        var launcher = Path.Combine(ideRoot, IdeProductInfo.LauncherForCurrentOs(IdeProduct.Rider));
+        Directory.CreateDirectory(Path.GetDirectoryName(launcher)!);
+        File.WriteAllText(launcher, "");
+        var state = new StateManager(platform);
+        state.Update(s => s.ActiveIdes["RD"] = "2026.1");
+        var runner = Substitute.For<IProcessRunner>();
+        var detector = new SystemToolDetector(platform, runner, new SdkDiscovery(platform),
+            new VsCodeExtensionManager(platform, runner), new SystemSearchPaths());
+
+        var ide = await new JetBrainsIdeLocator(new IdeDiscovery(platform), detector, state)
+            .FindAsync(IdeProduct.Rider, TestContext.Current.CancellationToken);
+
+        Assert.NotNull(ide);
+        Assert.True(ide.IsManaged);
+        Assert.Equal(ideRoot, ide.InstallDir);
+    }
 }

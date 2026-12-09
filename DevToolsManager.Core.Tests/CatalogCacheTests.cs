@@ -75,4 +75,19 @@ public sealed class CatalogCacheTests
         Assert.Equal("cached", content);
         Assert.Equal("\"abc\"", handler.Received.Single().Headers.IfNoneMatch.Single().ToString());
     }
+
+    [Fact]
+    public void IsFresh_TimestampFarInTheFutureIsStale()
+    {
+        Assert.True(CatalogCache.IsFresh(DateTime.UtcNow.AddMinutes(-5)));
+        Assert.False(CatalogCache.IsFresh(DateTime.UtcNow.AddDays(30)));
+        Assert.False(CatalogCache.IsFresh(DateTime.UtcNow - CatalogCache.Ttl - TimeSpan.FromMinutes(1)));
+    }
+
+    [Fact]
+    public void IsFresh_SlightlyFutureTimestampOfAFileServerIsStillFresh()
+    {
+        Assert.True(CatalogCache.IsFresh(DateTime.UtcNow.AddSeconds(30)));
+        Assert.False(CatalogCache.IsFresh(DateTime.UtcNow.AddHours(2)));
+    }
 }

@@ -320,8 +320,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
 
         Directory.CreateDirectory(DataDir);
-        FileSystemLinks.RemoveLink(ActiveLinkPath); // also handles a dangling link
-        File.CreateSymbolicLink(ActiveLinkPath, fullTarget);
+        FileSystemLinks.ReplaceSymbolicLink(ActiveLinkPath, fullTarget);
         return Task.CompletedTask;
     }
 
@@ -347,8 +346,7 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         var productRoot = PathSafety.CombineSafe(IdeInstallRoot, productSlug);
         Directory.CreateDirectory(productRoot);
         var linkPath = Path.Combine(productRoot, "active");
-        FileSystemLinks.RemoveLink(linkPath); // also handles a dangling link
-        File.CreateSymbolicLink(linkPath, fullTarget);
+        FileSystemLinks.ReplaceSymbolicLink(linkPath, fullTarget);
         return Task.CompletedTask;
     }
 
@@ -437,10 +435,14 @@ public sealed class LinuxPlatformIntegration : IPlatformIntegration
         }
 
         var icon = Path.Combine(Path.GetDirectoryName(launcher)!, "dev-tools-manager.png");
-        if (iconPng is not null)
+        // Written on every start otherwise; a second instance starting at the same time would see a
+        // truncated file. Rewritten only when missing or changed (a new version's icon).
+        if (iconPng is not null &&
+            (!File.Exists(icon) || !iconPng.CanSeek || new FileInfo(icon).Length != iconPng.Length))
         {
-            await using var file = File.Create(icon);
-            await iconPng.CopyToAsync(file, ct);
+            using var buffer = new MemoryStream();
+            await iconPng.CopyToAsync(buffer, ct);
+            await AtomicFile.WriteAllBytesAsync(icon, buffer.ToArray(), ct);
         }
 
         Directory.CreateDirectory(DesktopAppsDir);

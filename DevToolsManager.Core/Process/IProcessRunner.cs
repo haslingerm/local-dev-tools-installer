@@ -2,11 +2,17 @@ namespace DevToolsManager.Core.Process;
 
 public interface IProcessRunner
 {
+    /// <param name="workingDirectory">
+    /// Directory the process starts in; <c>null</c> inherits this process's. Matters for tools that
+    /// read configuration from the current directory: <c>dotnet</c> honours a <c>global.json</c> /
+    /// <c>NuGet.config</c> there, <c>npm</c> a project <c>.npmrc</c>.
+    /// </param>
     public Task<ProcessResult> RunAsync(
         string executable,
         IEnumerable<string> args,
         int timeoutSeconds = 30,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? workingDirectory = null);
 
     /// <summary>
     /// Runs <paramref name="executable"/> with an already-formatted command line that is passed

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace DevToolsManager.Core.Util;
 
 /// <summary>
@@ -6,7 +8,7 @@ namespace DevToolsManager.Core.Util;
 ///     report <c>false</c> for a dangling link — which then makes link creation fail with
 ///     "file exists". These helpers look at the link itself.
 /// </summary>
-public static class FileSystemLinks
+public static partial class FileSystemLinks
 {
     /// <summary>True if anything — file, directory or (possibly dangling) link — exists at <paramref name="path" />.</summary>
     public static bool EntryExists(string path) =>
@@ -62,4 +64,33 @@ public static class FileSystemLinks
             Directory.Delete(path, false);
         }
     }
+
+    /// <summary>
+    ///     Points the symlink at <paramref name="linkPath" /> to <paramref name="targetPath" />. On Unix
+    ///     the new link is created next to it and renamed over the old one, which is atomic: there is
+    ///     no moment without a link (a terminal starting then would miss <c>dotnet</c> on PATH), and an
+    ///     interruption leaves the old link, never none. Elsewhere, or when the rename is refused (a
+    ///     real directory in the way), the old link is removed and a new one created.
+    /// </summary>
+    public static void ReplaceSymbolicLink(string linkPath, string targetPath)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var dir = Path.GetDirectoryName(Path.GetFullPath(linkPath))!;
+            var tmp = Path.Combine(dir, $".{Path.GetFileName(linkPath)}.{Guid.NewGuid():N}.tmp");
+            File.CreateSymbolicLink(tmp, targetPath);
+            if (Rename(tmp, linkPath) == 0)
+            {
+                return;
+            }
+
+            File.Delete(tmp);
+        }
+
+        RemoveLink(linkPath); // also handles a dangling link
+        File.CreateSymbolicLink(linkPath, targetPath);
+    }
+
+    [LibraryImport("libc", EntryPoint = "rename", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    internal static partial int Rename(string oldPath, string newPath);
 }

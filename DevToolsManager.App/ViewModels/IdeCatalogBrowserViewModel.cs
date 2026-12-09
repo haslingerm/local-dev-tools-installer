@@ -84,7 +84,9 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
                 .Select(i => i.Version)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            var sideloadMap = sideloads.ToDictionary(s => s.Version, s => s.Path, StringComparer.OrdinalIgnoreCase);
+            // Two archives of the same version (e.g. a copy) must not break the list.
+            var sideloadMap = sideloads.DistinctBy(s => s.Version, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(s => s.Version, s => s.Path, StringComparer.OrdinalIgnoreCase);
             var combined = new List<IdeRelease>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -101,7 +103,7 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
 
             foreach (var sl in sideloads)
             {
-                if (seen.Contains(sl.Version))
+                if (!seen.Add(sl.Version))
                 {
                     continue;
                 }
@@ -133,6 +135,11 @@ public partial class IdeCatalogBrowserViewModel : ViewModelBase
                     => $"Catalog unavailable ({catalogError}). Sideloaded files still listed.",
                 _ => $"Failed to load catalog: {catalogError}",
             };
+        }
+        catch (Exception ex)
+        {
+            // Local scans can fail too; a command's exception would otherwise end the app.
+            StatusMessage = $"Failed to load: {ex.Message}";
         }
         finally
         {

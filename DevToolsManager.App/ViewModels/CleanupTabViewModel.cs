@@ -151,7 +151,12 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
             }
 
             Groups = new ObservableCollection<CleanupGroupViewModel>(groups);
+            TotalLabel = "";
             _ = Task.Run(() => ComputeSizes(groups, sizeCt), sizeCt);
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"Could not list the installed versions: {ex.Message}";
         }
         finally
         {
@@ -179,20 +184,31 @@ public sealed partial class CleanupTabViewModel : ViewModelBase
         }
     }
 
+    // Skips what it cannot read instead of giving up on the whole tree, and does not follow
+    // links (they would count another tree's size, or loop).
+    private static readonly EnumerationOptions SizeEnumeration = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
+
     private static long DirectorySize(string path)
     {
         try
         {
             if (!Directory.Exists(path)) return 0;
             long total = 0;
-            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            foreach (var file in new DirectoryInfo(path).EnumerateFiles("*", SizeEnumeration))
             {
-                try { total += new FileInfo(file).Length; }
-                catch { /* permission / race — ignore */ }
+                total += file.Length;
             }
             return total;
         }
-        catch { return 0; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 0; // removed meanwhile
+        }
     }
 
     private static string FormatSize(long bytes) => bytes switch

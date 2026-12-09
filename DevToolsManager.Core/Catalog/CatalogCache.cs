@@ -27,7 +27,7 @@ public static class CatalogCache
         var cachePath = PathSafety.CombineSafe(cacheDir, cacheKey);
         var etagPath = cachePath + ".etag";
 
-        if (File.Exists(cachePath) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cachePath) < Ttl)
+        if (File.Exists(cachePath) && IsFresh(File.GetLastWriteTimeUtc(cachePath)))
         {
             return await File.ReadAllTextAsync(cachePath, ct);
         }
@@ -75,6 +75,20 @@ public static class CatalogCache
             return await File.ReadAllTextAsync(cachePath, ct);
         }
     }
+
+    /// <summary>
+    ///     Within <see cref="Ttl" />. A timestamp in the future (the clock was set back, or the file
+    ///     came from another machine) counts as stale; it would otherwise be fresh forever. A few
+    ///     minutes ahead is still fresh: on a network home the file server stamps the files with its
+    ///     own clock, and a slightly fast server would otherwise defeat the cache for good.
+    /// </summary>
+    internal static bool IsFresh(DateTime lastWriteUtc)
+    {
+        var age = DateTime.UtcNow - lastWriteUtc;
+        return age >= -ClockSkewTolerance && age < Ttl;
+    }
+
+    private static readonly TimeSpan ClockSkewTolerance = TimeSpan.FromMinutes(5);
 
     /// <summary>
     ///     Network errors and HttpClient timeouts (a <see cref="TaskCanceledException" /> that the

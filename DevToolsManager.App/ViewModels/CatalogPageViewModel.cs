@@ -90,6 +90,7 @@ public partial class CatalogPageViewModel : ViewModelBase
 
             var unmatchedSideloads = sideloads
                 .Where(s => !catalogChannelKeys.Contains(MajorMinor(s.Version)))
+                .DistinctBy(s => s.Version, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             if (unmatchedSideloads.Count > 0)
@@ -142,6 +143,12 @@ public partial class CatalogPageViewModel : ViewModelBase
 
             HasLoaded = true;
         }
+        catch (Exception ex)
+        {
+            // Local scans (sideload folder, installed SDKs) can fail too; a command's exception
+            // would otherwise be rethrown on the UI thread and end the app.
+            StatusMessage = $"Failed to load: {ex.Message}";
+        }
         finally
         {
             IsLoading = false;
@@ -175,7 +182,9 @@ public partial class CatalogPageViewModel : ViewModelBase
             var sideloads = _sideloadScanner.Scan()
                 .Where(s => s.Rid == _platform.CurrentRid)
                 .ToList();
-            var sideloadMap = sideloads.ToDictionary(s => s.Version, s => s.Path, StringComparer.OrdinalIgnoreCase);
+            // Two archives of the same version (e.g. a copy) must not break the list.
+            var sideloadMap = sideloads.DistinctBy(s => s.Version, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(s => s.Version, s => s.Path, StringComparer.OrdinalIgnoreCase);
 
             var indexEntry = new ReleasesIndexEntry
             {
@@ -203,7 +212,7 @@ public partial class CatalogPageViewModel : ViewModelBase
 
             foreach (var sl in sideloads.Where(s =>
                 MajorMinor(s.Version).Equals(channel.ChannelVersion, StringComparison.OrdinalIgnoreCase)
-                && !catalogVersions.Contains(s.Version)))
+                && catalogVersions.Add(s.Version)))
             {
                 var unverified = new SdkRelease(
                     Version: sl.Version,

@@ -59,7 +59,7 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         RequireValidId(id);
         var node = RequireNode();
         var result = await _runner.RunAsync(
-            node.NodeExecutable, [node.NpmCli, "view", $"{id}@{spec}", "version", "--json"], 120, ct);
+            node.NodeExecutable, [node.NpmCli, "view", $"{id}@{spec}", "version", "--json"], 120, ct, NeutralDirectory());
         if (!result.Success)
         {
             throw new InvalidOperationException($"npm view {id}@{spec} failed (exit {result.ExitCode}): {result.Stderr.Trim()}");
@@ -69,13 +69,23 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         string? version = null;
         if (!string.IsNullOrWhiteSpace(result.Stdout))
         {
-            using var doc = JsonDocument.Parse(result.Stdout);
-            version = doc.RootElement.ValueKind switch
+            try
             {
-                JsonValueKind.Array => doc.RootElement.EnumerateArray().LastOrDefault().GetString(),
-                JsonValueKind.String => doc.RootElement.GetString(),
-                _ => null,
-            };
+                using var doc = JsonDocument.Parse(result.Stdout);
+                version = doc.RootElement.ValueKind switch
+                {
+                    JsonValueKind.Array => doc.RootElement.EnumerateArray().LastOrDefault() is { ValueKind: JsonValueKind.String } last
+                        ? last.GetString()
+                        : null,
+                    JsonValueKind.String => doc.RootElement.GetString(),
+                    _ => null,
+                };
+            }
+            catch (JsonException ex)
+            {
+                // e.g. an npm notice printed to stdout
+                throw new InvalidOperationException($"npm view {id}@{spec} printed no version: {ex.Message}", ex);
+            }
         }
 
         return version is not null && IsExactVersion(version)
@@ -127,7 +137,7 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         var result = await _runner.RunAsync(
             node.NodeExecutable,
             [node.NpmCli, "install", "--global", "--prefix", Prefix, "--no-fund", "--no-audit", $"{id}@{version}"],
-            NpmTimeoutSeconds, ct);
+            NpmTimeoutSeconds, ct, Prefix);
         if (!result.Success)
         {
             throw new InvalidOperationException(
@@ -185,9 +195,17 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         }
 
         var lines = (await File.ReadAllLinesAsync(npmrc, ct)).Where(l => l.Trim() != PrefixLine).ToList();
-        if (lines.All(string.IsNullOrWhiteSpace))
+        // A file reached through a dotfile manager's symlink is emptied, not deleted: deleting it
+        // would leave the link dangling.
+        if (lines.All(string.IsNullOrWhiteSpace) && !FileSystemLinks.IsLink(UserConfigLinkPath()))
         {
             File.Delete(npmrc);
+            return;
+        }
+
+        if (lines.All(string.IsNullOrWhiteSpace))
+        {
+            await AtomicFile.WriteAllTextAsync(npmrc, "", ct);
             return;
         }
 
@@ -200,17 +218,28 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
     /// <summary>npm's user config file; a dotfile manager's symlink is written through, not replaced.</summary>
     private static string UserConfigPath()
     {
-        var npmrc = Environment.GetEnvironmentVariable("NPM_CONFIG_USERCONFIG") is { Length: > 0 } custom
-            ? custom
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".npmrc");
+        var npmrc = UserConfigLinkPath();
 
         return FileSystemLinks.IsLink(npmrc)
             ? new FileInfo(npmrc).ResolveLinkTarget(true)?.FullName ?? npmrc
             : npmrc;
     }
 
+    /// <summary>Where npm looks for the user config (possibly a link).</summary>
+    private static string UserConfigLinkPath() =>
+        Environment.GetEnvironmentVariable("NPM_CONFIG_USERCONFIG") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".npmrc");
+
     [GeneratedRegex(@"^\s*prefix\s*=", RegexOptions.Multiline)]
     private static partial Regex UserPrefixRegex();
+
+    /// <summary>
+    /// npm reads a project <c>.npmrc</c> from the current directory (e.g. another registry); run it
+    /// from the prefix (or the data dir) instead of wherever this program was started.
+    /// </summary>
+    private string NeutralDirectory() =>
+        Directory.Exists(Prefix) ? Prefix : Directory.Exists(_platform.DataDir) ? _platform.DataDir : Path.GetTempPath();
 
     /// <summary>The managed Node.js, or an exception naming what to install first.</summary>
     public NodeToolchain RequireNode() =>

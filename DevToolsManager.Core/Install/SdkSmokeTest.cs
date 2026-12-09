@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using DevToolsManager.Core.Process;
 using DevToolsManager.Core.Util;
 
@@ -20,7 +21,9 @@ public sealed class SdkSmokeTest
             return new SmokeTestFailed($"dotnet executable not found at {dotnetExe}");
         }
 
-        var result = await _runner.RunAsync(dotnetExe, ["--info"], 30, ct);
+        // Run inside the install: a global.json in the current directory would make dotnet look
+        // for (or roll forward to) another SDK and fail or report the wrong one.
+        var result = await _runner.RunAsync(dotnetExe, ["--info"], 30, ct, workingDirectory: installDir);
         if (!result.Success)
         {
             return new SmokeTestFailed(
@@ -28,7 +31,7 @@ public sealed class SdkSmokeTest
         }
 
         var output = result.Stdout;
-        if (!output.Contains(expectedVersion, StringComparison.OrdinalIgnoreCase))
+        if (!ContainsVersion(output, expectedVersion))
         {
             return new SmokeTestFailed($"Version mismatch. Expected {expectedVersion} in output:\n{output}");
         }
@@ -43,4 +46,12 @@ public sealed class SdkSmokeTest
 
         return new SmokeTestPassed(output);
     }
+
+    /// <summary>
+    /// Whether <paramref name="version"/> occurs as a whole token: a plain substring match let
+    /// "11.0.10" pass for "11.0.100".
+    /// </summary>
+    internal static bool ContainsVersion(string output, string version) =>
+        version.Length > 0 &&
+        Regex.IsMatch(output, $@"(?<![\w.+-]){Regex.Escape(version)}(?![\w.+-])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 }

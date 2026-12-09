@@ -44,7 +44,7 @@ public sealed class SdkUninstaller
         try
         {
             var dotnetExe = Path.Combine(sdk.InstallPath, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-            await _runner.RunAsync(dotnetExe, ["build-server", "shutdown"], 15, ct);
+            await _runner.RunAsync(dotnetExe, ["build-server", "shutdown"], 15, ct, workingDirectory: sdk.InstallPath);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -76,7 +76,7 @@ public sealed class SdkUninstaller
         }
 
         await Task.Delay(500, ct);
-        Directory.Delete(sdk.InstallPath, true);
+        DirectoryTree.DeleteInstall(sdk.InstallPath);
 
         return outcome;
     }

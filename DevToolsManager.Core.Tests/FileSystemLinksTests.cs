@@ -50,4 +50,26 @@ public sealed class FileSystemLinksTests
         Assert.Throws<IOException>(() => FileSystemLinks.RemoveLink(dir));
         Assert.True(File.Exists(Path.Combine(dir, "file.txt")));
     }
+
+    [Fact]
+    public void ReplaceSymbolicLink_SwitchesTheTargetAndLeavesNoTempLink()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "creating symlinks needs developer mode on Windows");
+        using var temp = new TempDir();
+        var a = Directory.CreateDirectory(temp.Combine("a")).FullName;
+        var b = Directory.CreateDirectory(temp.Combine("b")).FullName;
+        var link = temp.Combine("active");
+
+        FileSystemLinks.ReplaceSymbolicLink(link, a);
+        FileSystemLinks.ReplaceSymbolicLink(link, b);
+
+        Assert.Equal(b, new FileInfo(link).LinkTarget);
+        Assert.True(Directory.Exists(a));
+        // The atomic path itself works (libc resolves), not only the remove-and-create fallback.
+        var c = temp.Combine("c-link");
+        File.CreateSymbolicLink(c, a);
+        Assert.Equal(0, FileSystemLinks.Rename(c, link));
+        Assert.Equal(a, new FileInfo(link).LinkTarget);
+        Assert.Equal(["a", "active", "b"], Directory.EnumerateFileSystemEntries(temp.Path).Select(Path.GetFileName).Order());
+    }
 }

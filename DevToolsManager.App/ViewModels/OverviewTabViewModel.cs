@@ -108,6 +108,11 @@ public sealed partial class OverviewTabViewModel : ViewModelBase
 
             await LoadExtensionsAsync();
         }
+        catch (Exception ex)
+        {
+            // A command's exception would otherwise be rethrown on the UI thread and end the app.
+            OpenError = $"Could not load the overview: {ex.Message}";
+        }
         finally
         {
             IsLoading = false;

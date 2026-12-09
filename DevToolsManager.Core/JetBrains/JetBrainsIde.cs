@@ -1,5 +1,6 @@
 using System.Text.Json;
 using DevToolsManager.Core.Discovery;
+using DevToolsManager.Core.Install;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.State;
 
@@ -80,7 +81,10 @@ public sealed class JetBrainsIdeLocator
     {
         _state.Load().ActiveIdes.TryGetValue(IdeProductInfo.Code(product), out var active);
         var managed = _ideDiscovery.Scan(product, active).FirstOrDefault(i => i.IsActive);
-        if (managed is not null && JetBrainsIde.FromInstallDir(product, managed.InstallPath, true) is { } ide)
+        // The Linux archives wrap the IDE in an inner directory ("JetBrains Rider-2026.1/"), so
+        // product-info.json and the launcher are not directly in the version directory.
+        if (managed is not null &&
+            JetBrainsIde.FromInstallDir(product, IdeInstaller.ResolveIdeRoot(managed.InstallPath, product), true) is { } ide)
         {
             return ide;
         }

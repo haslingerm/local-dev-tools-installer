@@ -118,6 +118,15 @@ public sealed class SystemToolDetector
     private readonly VsCodeExtensionManager _vsCode;
     private readonly SystemSearchPaths _paths;
 
+    // Every product page, the overview and the cleanup page ask at startup, at the same time: one
+    // detection per tool serves them all for a short while (the JetBrains scan, shared by four
+    // products, too). Installations outside this tool's control rarely change within seconds.
+    private static readonly TimeSpan CacheDuration = TimeSpan.FromSeconds(15);
+    private readonly Lock _cacheLock = new();
+    private readonly Dictionary<SystemTool, (DateTime Started, Task<IReadOnlyList<SystemInstall>> Task)> _cache = [];
+    private (DateTime Started, Task<IReadOnlyList<(string ProductCode, string? Version, string Dir)>> Task)? _jetBrainsScan;
+    private string? _realDataDir;
+
     public SystemToolDetector(
         IPlatformIntegration platform,
         IProcessRunner runner,
@@ -144,17 +153,39 @@ public sealed class SystemToolDetector
     };
 
     /// <summary>System-wide installations of <paramref name="tool" />, newest first.</summary>
-    public async Task<IReadOnlyList<SystemInstall>> DetectAsync(SystemTool tool, CancellationToken ct = default)
+    public Task<IReadOnlyList<SystemInstall>> DetectAsync(SystemTool tool, CancellationToken ct = default)
+    {
+        Task<IReadOnlyList<SystemInstall>> task;
+        lock (_cacheLock)
+        {
+            if (!_cache.TryGetValue(tool, out var entry) || IsExpired(entry.Started, entry.Task))
+            {
+                // Not tied to one caller's token: others may be waiting for the same result. Off the
+                // calling (UI) thread, as the scans are synchronous file system walks.
+                entry = (DateTime.UtcNow, Task.Run(() => DetectUncachedAsync(tool, CancellationToken.None)));
+                _cache[tool] = entry;
+            }
+
+            task = entry.Task;
+        }
+
+        return task.WaitAsync(ct);
+    }
+
+    private static bool IsExpired(DateTime started, Task task) =>
+        task.IsFaulted || task.IsCanceled || DateTime.UtcNow - started > CacheDuration;
+
+    private async Task<IReadOnlyList<SystemInstall>> DetectUncachedAsync(SystemTool tool, CancellationToken ct)
     {
         IReadOnlyList<SystemInstall> found = tool switch
         {
             SystemTool.DotnetSdk => DetectDotnet(),
             SystemTool.NodeJs => await DetectNodeAsync(ct),
             SystemTool.Pi => DetectPi(),
-            SystemTool.Rider => DetectJetBrains(IdeProduct.Rider),
-            SystemTool.WebStorm => DetectJetBrains(IdeProduct.WebStorm),
-            SystemTool.IntelliJ => DetectJetBrains(IdeProduct.IntelliJ),
-            SystemTool.DataGrip => DetectJetBrains(IdeProduct.DataGrip),
+            SystemTool.Rider => await DetectJetBrainsAsync(IdeProduct.Rider),
+            SystemTool.WebStorm => await DetectJetBrainsAsync(IdeProduct.WebStorm),
+            SystemTool.IntelliJ => await DetectJetBrainsAsync(IdeProduct.IntelliJ),
+            SystemTool.DataGrip => await DetectJetBrainsAsync(IdeProduct.DataGrip),
             SystemTool.VsCode => await DetectVsCodeAsync(ct),
             _ => throw new ArgumentOutOfRangeException(nameof(tool), tool, null),
         };
@@ -166,7 +197,7 @@ public sealed class SystemToolDetector
     }
 
     private bool IsManaged(string path) => PathSafety.IsInsideRoot(_platform.DataDir, path) ||
-                                           PathSafety.IsInsideRoot(PathSafety.ResolveRealPath(_platform.DataDir), path);
+                                           PathSafety.IsInsideRoot(_realDataDir ??= PathSafety.ResolveRealPath(_platform.DataDir), path);
 
     private IReadOnlyList<SystemInstall> DetectDotnet() =>
         _sdkDiscovery.Scan(null)
@@ -312,18 +343,38 @@ public sealed class SystemToolDetector
         return null;
     }
 
-    private IReadOnlyList<SystemInstall> DetectJetBrains(IdeProduct product)
+    private async Task<IReadOnlyList<SystemInstall>> DetectJetBrainsAsync(IdeProduct product)
     {
+        Task<IReadOnlyList<(string ProductCode, string? Version, string Dir)>> scan;
+        lock (_cacheLock)
+        {
+            if (_jetBrainsScan is not { } entry || IsExpired(entry.Started, entry.Task))
+            {
+                entry = (DateTime.UtcNow, Task.Run(ScanJetBrains));
+                _jetBrainsScan = entry;
+            }
+
+            scan = entry.Task;
+        }
+
         var codes = IdeProductInfo.InstalledProductCodes(product);
-        var result = new List<SystemInstall>();
+        return (await scan)
+            .Where(i => codes.Contains(i.ProductCode, StringComparer.OrdinalIgnoreCase))
+            .Select(i => new SystemInstall(i.Version, i.Dir))
+            .ToList();
+    }
+
+    /// <summary>All JetBrains IDEs below the search roots (one walk for all four products).</summary>
+    private IReadOnlyList<(string ProductCode, string? Version, string Dir)> ScanJetBrains()
+    {
+        var result = new List<(string, string?, string)>();
         foreach (var root in _paths.JetBrainsRoots)
         {
             foreach (var productInfo in FindFiles(root, "product-info.json", JetBrainsSearchDepth))
             {
-                var info = ReadJetBrainsProductInfo(productInfo);
-                if (info is { } i && codes.Contains(i.ProductCode, StringComparer.OrdinalIgnoreCase))
+                if (ReadJetBrainsProductInfo(productInfo) is { } i)
                 {
-                    result.Add(new SystemInstall(i.Version, Path.GetDirectoryName(productInfo)!));
+                    result.Add((i.ProductCode, i.Version, Path.GetDirectoryName(productInfo)!));
                 }
             }
         }
