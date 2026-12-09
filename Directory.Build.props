@@ -22,6 +22,13 @@
       the analyzer everywhere keeps both identical and reports single-file issues at build time.
     -->
     <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <!--
+      The SDK references that ILLink pack in the version of the runtime it bundles, so every SDK
+      patch (11.0.100 -> 11.0.101) changed the lock files and broke locked-mode restores in CI,
+      which installs the newest 11.0.x. Pinned here instead (applied in Directory.Build.targets);
+      bump it together with the lock files (dotnet restore -force-evaluate).
+    -->
+    <ILLinkTasksVersion>11.0.0</ILLinkTasksVersion>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,0 +1,13 @@
+<Project>
+  <!--
+    Pins the SDK's implicit Microsoft.NET.ILLink.Tasks reference (see ILLinkTasksVersion in
+    Directory.Build.props). Runs before ProcessFrameworkReferences, which turns KnownILLinkPack
+    into the package reference, also during restore.
+  -->
+  <Target Name="PinILLinkTasksVersion" BeforeTargets="ProcessFrameworkReferences" Condition="'$(ILLinkTasksVersion)' != ''">
+    <ItemGroup>
+      <KnownILLinkPack Condition="'%(KnownILLinkPack.TargetFramework)' == '$(TargetFramework)'"
+                       ILLinkPackVersion="$(ILLinkTasksVersion)" />
+    </ItemGroup>
+  </Target>
+</Project>
