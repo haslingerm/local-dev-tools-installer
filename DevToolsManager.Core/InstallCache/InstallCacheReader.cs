@@ -77,9 +77,15 @@ public sealed class InstallCacheReader
     {
         if (Location is not { } dir)
         {
-            return _explicitLocation is { } missing
-                ? $"Install cache: {missing} (not found or no {ManifestName} in it; downloading instead)"
-                : $"Install cache: none (looked for {AllDrive.CacheDirName} on the all drive '{AllDrive.ShareName(Environment.UserName)}')";
+            var configured = _getEnv(CacheVariable);
+            return (_explicitLocation ?? configured) switch
+            {
+                { } off when _explicitLocation is null && off.Trim().Equals("none", StringComparison.OrdinalIgnoreCase) =>
+                    $"Install cache: off ({CacheVariable}=none)",
+                { Length: > 0 } missing => $"Install cache: {missing} (not found or no {ManifestName} in it; downloading instead)",
+                _ => $"Install cache: none (looked for {AllDrive.CacheDirName} on the all drive " +
+                     $"'{AllDrive.ShareName(Environment.UserName)}'{(_getEnv(AllDrive.RootVariable) is { Length: > 0 } root ? $" at {root}" : "")})",
+            };
         }
 
         return $"Install cache: {dir} ({Entries.Count} file(s))";

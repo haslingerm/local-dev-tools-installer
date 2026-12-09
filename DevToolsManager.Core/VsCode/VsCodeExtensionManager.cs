@@ -135,6 +135,25 @@ public sealed class VsCodeExtensionManager
             return false;
         }
 
+        if (extension.Version is null)
+        {
+            // Unpinned and already installed: leave it to VS Code ('--install-extension <id>' keeps
+            // it) instead of forcing the cached, possibly older, version over it.
+            try
+            {
+                installed ??= await ListInstalledAsync(installation, ct);
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+
+            if (installed.Any(i => string.Equals(i.Id, extension.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+        }
+
         // Dependencies first, so VS Code does not fetch them from the Marketplace. Best-effort:
         // whatever is missing, VS Code still downloads.
         foreach (var dependency in entry.Dependencies ?? [])

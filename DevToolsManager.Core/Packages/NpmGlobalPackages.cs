@@ -145,7 +145,8 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
 
         List<string> args = [node.NpmCli, "install", "--global", "--prefix", Prefix, "--no-fund", "--no-audit", $"{id}@{version}"];
         ProcessResult? result = null;
-        if (MirrorInstallCache(id, version) is { } npmCache)
+        // Copying from the share can take a while: not on the caller's (UI) thread.
+        if (await Task.Run(() => MirrorInstallCache(id, version), ct) is { } npmCache)
         {
             // The packages from the install cache; npm still fetches what it lacks.
             result = await _runner.RunAsync(

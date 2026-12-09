@@ -176,9 +176,12 @@ public sealed class InstallCacheBuilder
 
         var slug = IdeProductInfo.Slug(product);
         var existing = run.Find(InstallCacheKinds.Ide, slug, release.Version, rid);
-        var sha256 = existing?.Sha256 is { Length: 64 } known && run.FileIsThere(existing)
-            ? known
-            : await _ideCatalog.FetchSha256Async(release, run.Ct);
+        // Inline (VS Code's catalog), else what the cache recorded, else the vendor's checksum file.
+        var sha256 = release.Sha256 is { Length: 64 } inline
+            ? inline
+            : existing?.Sha256 is { Length: 64 } known && run.FileIsThere(existing)
+                ? known
+                : await _ideCatalog.FetchSha256Async(release, run.Ct);
 
         return await run.AddFileAsync(step, new InstallCacheEntry
         {
@@ -215,6 +218,13 @@ public sealed class InstallCacheBuilder
         var step = $"npm package {package.Id}";
         if (await run.NodeAsync(_platform, _npm) is not { } node)
         {
+            if (run.DryRun)
+            {
+                // A real run takes the Node.js it downloads (or needs one installed).
+                return new StepSucceeded(step,
+                    $"would download {Spec(package.Version)} and its dependencies for {string.Join(", ", run.Platforms)} (needs Node.js)");
+            }
+
             return new StepFailed(step,
                 "needs Node.js to run npm: add 'node' to the setup (its archive is then used) or install Node.js with this tool first");
         }
@@ -243,8 +253,10 @@ public sealed class InstallCacheBuilder
             Id = package.Id,
             Version = version,
             File = NpmCacheDir,
-            // The platforms its dependencies were fetched for (npm still fetches others' online).
-            Build = string.Join(',', run.Platforms),
+            // The platforms its dependencies were fetched for, this run's and earlier ones' (npm
+            // still fetches others' online).
+            Build = string.Join(',', (existing?.Build?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? [])
+                .Concat(run.Platforms).Distinct().Order(StringComparer.Ordinal)),
             Added = DateTimeOffset.Now,
         });
 

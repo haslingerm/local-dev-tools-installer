@@ -244,6 +244,45 @@ public sealed class InstallCacheTests
         Assert.False(Directory.Exists(temp.Combine("cache")));
     }
 
+    [Theory]
+    [InlineData("", true)]                       // not installed: from the install cache
+    [InlineData("acme.tool@2.0.0", false)]       // installed (newer): kept, not downgraded to the cached 1.0.0
+    public async Task ExtensionInstall_UsesTheCachedVsixOnlyWhenNotInstalled(string installedList, bool fromCache)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "runs code through cmd.exe there");
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var vsix = Encoding.UTF8.GetBytes("vsix");
+        var entry = new InstallCacheEntry
+        {
+            Kind = InstallCacheKinds.VsCodeExtension,
+            Id = "acme.tool",
+            Version = "1.0.0",
+            File = "vscode-extensions/acme.tool-1.0.0-universal.vsix",
+            Sha256 = Convert.ToHexString(SHA256.HashData(vsix)),
+        };
+        var reader = CreateCache(temp, entry);
+        await File.WriteAllBytesAsync(temp.Combine("cache", "vscode-extensions", "acme.tool-1.0.0-universal.vsix"), vsix,
+            TestContext.Current.CancellationToken);
+        var calls = new List<string[]>();
+        var runner = Substitute.For<IProcessRunner>();
+        runner.RunAsync(Arg.Any<string>(), Arg.Any<IEnumerable<string>>(), Arg.Any<int>(), Arg.Any<CancellationToken>(), Arg.Any<string?>())
+            .Returns(call =>
+            {
+                var args = ((IEnumerable<string>)call[1]).ToArray();
+                calls.Add(args);
+                return Task.FromResult(new ProcessResult(0, args[0] == "--list-extensions" ? installedList : "", ""));
+            });
+        var manager = new VsCodeExtensionManager(platform, runner, reader);
+
+        await manager.InstallAsync(new VsCodeInstallation(VsCodeInstallationKind.Managed, "/opt/code/bin/code"),
+            new MarketplaceExtension("acme.tool", null), TestContext.Current.CancellationToken);
+
+        var install = Assert.Single(calls, c => c[0] == "--install-extension");
+        Assert.Equal(fromCache, install[1].EndsWith(".vsix", StringComparison.Ordinal));
+        Assert.Equal(fromCache ? "--force" : null, install.ElementAtOrDefault(2));
+    }
+
     private static InstallCacheBuilder CreateBuilder(HttpClient http, Platform.IPlatformIntegration platform)
     {
         var runner = Substitute.For<IProcessRunner>();
