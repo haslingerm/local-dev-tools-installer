@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Setup;
 using DevToolsManager.Core.VsCode;
@@ -103,9 +104,16 @@ public static class HeadlessHost
                 output.WriteLine("Dry run — nothing will be changed.");
             }
 
-            output.WriteLine(DescribeDataDir(services.GetRequiredService<IPlatformIntegration>()));
+            if (setup.Request.DownloadOnly is null)
+            {
+                output.WriteLine(DescribeDataDir(services.GetRequiredService<IPlatformIntegration>()));
+                await services.GetRequiredService<SetupRunner>().RunAsync(setup.Request, output, results, cts.Token);
+            }
+            else
+            {
+                await services.GetRequiredService<InstallCacheBuilder>().RunAsync(setup.Request, output, results, cts.Token);
+            }
 
-            await services.GetRequiredService<SetupRunner>().RunAsync(setup.Request, output, results, cts.Token);
             exitCode = results.Any(r => r switch
             {
                 StepFailed => true,
@@ -144,7 +152,12 @@ public static class HeadlessHost
             ExitCancelled => "Setup cancelled.",
             _ => $"Setup finished with {steps.Count(s => s.Status == SetupHistory.Failed)} failed step(s).",
         });
-        if (!setup.Request.DryRun)
+        if (!setup.Request.DryRun && setup.Request.DownloadOnly is not null)
+        {
+            output.WriteLine($"Copy {Path.GetFullPath(setup.Request.DownloadOnly)} to {AllDrive.CacheDirName} on the all drive " +
+                             "(or pass it with --install-cache).");
+        }
+        else if (!setup.Request.DryRun)
         {
             foreach (var note in services.GetRequiredService<IPlatformIntegration>().EnvironmentNotes)
             {
@@ -210,6 +223,7 @@ public static class HeadlessHost
     private static async Task PrintStatusAsync(IServiceProvider services, TextWriter stdout)
     {
         await stdout.WriteLineAsync(DescribeDataDir(services.GetRequiredService<IPlatformIntegration>()));
+        await stdout.WriteLineAsync(services.GetRequiredService<InstallCacheReader>().Describe());
         await stdout.WriteLineAsync();
         foreach (var component in await services.GetRequiredService<InventoryService>().GetComponentsAsync())
         {

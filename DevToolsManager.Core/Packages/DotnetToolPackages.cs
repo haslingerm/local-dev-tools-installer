@@ -1,6 +1,9 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
 using DevToolsManager.Core.Util;
@@ -21,9 +24,11 @@ public sealed partial class DotnetToolPackages : IGlobalPackageManager
     private readonly IPlatformIntegration _platform;
     private readonly IProcessRunner _runner;
     private readonly HttpClient _http;
+    private readonly InstallCacheReader? _installCache;
 
-    public DotnetToolPackages(IPlatformIntegration platform, IProcessRunner runner, HttpClient http)
+    public DotnetToolPackages(IPlatformIntegration platform, IProcessRunner runner, HttpClient http, InstallCacheReader? installCache = null)
     {
+        _installCache = installCache;
         _platform = platform;
         _runner = runner;
         _http = http;
@@ -135,9 +140,29 @@ public sealed partial class DotnetToolPackages : IGlobalPackageManager
         List<string> args = installed is null
             ? ["tool", "install", id, "--tool-path", BinDir, "--version", version]
             : ["tool", "update", id, "--tool-path", BinDir, "--version", version, "--allow-downgrade"];
-        // Run outside any project: a global.json / NuGet.config in the current directory would
-        // otherwise pick the SDK and the package sources.
-        var result = await _runner.RunAsync(dotnet, args, DotnetTimeoutSeconds, ct, workingDirectory: BinDir);
+        // The install cache's package, as an extra local source (nuget.org stays: it serves what
+        // the cache lacks, e.g. dependencies). Failing sources are ignored, so it works offline.
+        var cacheSource = await CopyFromInstallCacheAsync(id, version, ct);
+        if (cacheSource is not null)
+        {
+            args.AddRange(["--add-source", cacheSource, "--ignore-failed-sources"]);
+        }
+
+        ProcessResult result;
+        try
+        {
+            // Run outside any project: a global.json / NuGet.config in the current directory would
+            // otherwise pick the SDK and the package sources.
+            result = await _runner.RunAsync(dotnet, args, DotnetTimeoutSeconds, ct, workingDirectory: BinDir);
+        }
+        finally
+        {
+            if (cacheSource is not null)
+            {
+                DirectoryTree.TryDelete(cacheSource);
+            }
+        }
+
         if (!result.Success)
         {
             throw new InvalidOperationException(
@@ -152,6 +177,50 @@ public sealed partial class DotnetToolPackages : IGlobalPackageManager
         }
 
         await EnsureOnPathAsync(ct);
+    }
+
+    /// <summary>The package's download URL on nuget.org.</summary>
+    public static string NupkgUrl(string id, string version)
+    {
+        var lowerId = id.ToLowerInvariant();
+        var lowerVersion = version.ToLowerInvariant();
+        return $"{FlatContainer}{lowerId}/{lowerVersion}/{lowerId}.{lowerVersion}.nupkg";
+    }
+
+    /// <summary>The package's file name (as on nuget.org and in the install cache).</summary>
+    public static string NupkgFileName(string id, string version) =>
+        $"{id.ToLowerInvariant()}.{version.ToLowerInvariant()}.nupkg";
+
+    /// <summary>
+    /// A temporary local package source holding the install cache's copy of the package (verified),
+    /// or <c>null</c> when the cache does not have it or its copy is damaged.
+    /// </summary>
+    private async Task<string?> CopyFromInstallCacheAsync(string id, string version, CancellationToken ct)
+    {
+        if (_installCache?.Find(InstallCacheKinds.DotnetTool, id, version) is not { Sha512.Length: > 0 } entry ||
+            _installCache.PathOf(entry) is not { } cached)
+        {
+            return null;
+        }
+
+        var source = Path.Combine(_platform.CacheDir, $"dotnet-tool-source-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(source);
+            var hash = await FileDownloader.CopyAsync(
+                cached, Path.Combine(source, NupkgFileName(id, version)), HashAlgorithmName.SHA512, null, ct);
+            if (FileDownloader.HashEquals(hash, entry.Sha512))
+            {
+                return source;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            // unreadable: install from nuget.org
+        }
+
+        DirectoryTree.TryDelete(source);
+        return null;
     }
 
     public Task EnsureOnPathAsync(CancellationToken ct = default) =>

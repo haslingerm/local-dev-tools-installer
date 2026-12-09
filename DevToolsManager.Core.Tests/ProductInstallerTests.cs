@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Tests.TestSupport;
 using DevToolsManager.Core.Util;
 
@@ -134,6 +135,65 @@ public sealed class ProductInstallerTests
             });
     }
 
+    [Fact]
+    public async Task InstallAsync_UsesTheInstallCacheCopy_WithoutDownloading()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var archive = CreateTarGz(temp, ("hello.txt", "from the cache"));
+        var handler = new StubHttpHandler(_ => throw new HttpRequestException("offline"));
+
+        var installed = await new ProductInstaller(new HttpClient(handler), platform).InstallAsync(
+            Request(temp, Sha256Of(archive), true) with { CachedArchivePath = archive }, null, TestContext.Current.CancellationToken);
+
+        Assert.Equal("from the cache",
+            await File.ReadAllTextAsync(Path.Combine(installed, "hello.txt"), TestContext.Current.CancellationToken));
+        Assert.Equal(0, handler.Requests);
+        Assert.True(File.Exists(archive)); // the (read-only) cache is left alone
+    }
+
+    [Fact]
+    public async Task InstallAsync_DamagedInstallCacheCopy_FallsBackToTheDownload()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var archive = CreateTarGz(temp, ("hello.txt", "downloaded"));
+        var bytes = await File.ReadAllBytesAsync(archive, TestContext.Current.CancellationToken);
+        var damaged = temp.Combine("damaged.tar.gz");
+        await File.WriteAllBytesAsync(damaged, bytes[..^10], TestContext.Current.CancellationToken);
+        var handler = new StubHttpHandler(_ => StubHttpHandler.Ok(bytes));
+        var messages = new List<string>();
+
+        var installed = await new ProductInstaller(new HttpClient(handler), platform).InstallAsync(
+            Request(temp, Sha256Of(archive), true) with { CachedArchivePath = damaged },
+            new SyncProgress(p => messages.Add(p.Message)), TestContext.Current.CancellationToken);
+
+        Assert.Equal("downloaded", await File.ReadAllTextAsync(Path.Combine(installed, "hello.txt"), TestContext.Current.CancellationToken));
+        Assert.Equal(1, handler.Requests);
+        Assert.Contains(messages, m => m.Contains("checksum does not match", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallAsync_MissingInstallCacheFile_FallsBackToTheDownload()
+    {
+        using var temp = new TempDir();
+        var platform = PlatformSubstitute.Create(temp.Path);
+        var bytes = await File.ReadAllBytesAsync(CreateTarGz(temp, ("hello.txt", "downloaded")), TestContext.Current.CancellationToken);
+        var handler = new StubHttpHandler(_ => StubHttpHandler.Ok(bytes));
+
+        await new ProductInstaller(new HttpClient(handler), platform).InstallAsync(
+            Request(temp, Convert.ToHexString(SHA256.HashData(bytes)), true) with { CachedArchivePath = temp.Combine("gone.tar.gz") },
+            null, TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, handler.Requests);
+    }
+
+    /// <summary>Reports synchronously (<see cref="Progress{T}" /> posts to the thread pool).</summary>
+    private sealed class SyncProgress(Action<InstallProgress> report) : IProgress<InstallProgress>
+    {
+        public void Report(InstallProgress value) => report(value);
+    }
+
     private static InstallRequest Request(TempDir temp, string expectedHash, bool isHashVerified) => new(
         "https://example.invalid/archive.tar.gz",
         "archive.tar.gz",
@@ -182,9 +242,9 @@ public sealed class ProductInstallerTests
             Content = new StreamContent(new StallingStream()),
         });
         var installer = new ProductInstaller(new HttpClient(handler), platform);
-        var (previousStall, previousRetries) = (ProductInstaller.StallTimeout, ProductInstaller.RetryDelays);
-        ProductInstaller.StallTimeout = TimeSpan.FromMilliseconds(300);
-        ProductInstaller.RetryDelays = [TimeSpan.Zero];
+        var (previousStall, previousRetries) = (FileDownloader.StallTimeout, FileDownloader.RetryDelays);
+        FileDownloader.StallTimeout = TimeSpan.FromMilliseconds(300);
+        FileDownloader.RetryDelays = [TimeSpan.Zero];
         try
         {
             var ex = await Assert.ThrowsAsync<TimeoutException>(() => installer.InstallAsync(
@@ -194,7 +254,7 @@ public sealed class ProductInstallerTests
         }
         finally
         {
-            (ProductInstaller.StallTimeout, ProductInstaller.RetryDelays) = (previousStall, previousRetries);
+            (FileDownloader.StallTimeout, FileDownloader.RetryDelays) = (previousStall, previousRetries);
         }
 
         Assert.Empty(Directory.GetFiles(platform.CacheDir));
@@ -212,8 +272,8 @@ public sealed class ProductInstallerTests
             ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
             : StubHttpHandler.Ok(bytes));
         var missing = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
-        var previous = ProductInstaller.RetryDelays;
-        ProductInstaller.RetryDelays = [TimeSpan.Zero, TimeSpan.Zero];
+        var previous = FileDownloader.RetryDelays;
+        FileDownloader.RetryDelays = [TimeSpan.Zero, TimeSpan.Zero];
         try
         {
             await new ProductInstaller(new HttpClient(flaky), platform).InstallAsync(
@@ -224,7 +284,7 @@ public sealed class ProductInstallerTests
         }
         finally
         {
-            ProductInstaller.RetryDelays = previous;
+            FileDownloader.RetryDelays = previous;
         }
 
         Assert.Equal(2, flaky.Requests);

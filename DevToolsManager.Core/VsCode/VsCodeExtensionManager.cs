@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
@@ -18,9 +21,11 @@ public sealed class VsCodeExtensionManager
 
     private readonly IPlatformIntegration _platform;
     private readonly IProcessRunner _runner;
+    private readonly InstallCacheReader? _installCache;
 
-    public VsCodeExtensionManager(IPlatformIntegration platform, IProcessRunner runner)
+    public VsCodeExtensionManager(IPlatformIntegration platform, IProcessRunner runner, InstallCacheReader? installCache = null)
     {
+        _installCache = installCache;
         _platform = platform;
         _runner = runner;
     }
@@ -84,10 +89,20 @@ public sealed class VsCodeExtensionManager
         return result.Success && PathSafety.IsValidIdeVersion(firstLine) ? firstLine : null;
     }
 
-    /// <summary>Installs one extension. A pinned version is enforced with <c>--force</c>.</summary>
+    /// <summary>
+    /// Installs one extension. A pinned version is enforced with <c>--force</c>. A Marketplace
+    /// extension the install cache has (for this platform) is installed from there, its cached
+    /// dependencies first; otherwise, or when that fails, from the Marketplace.
+    /// </summary>
     public async Task InstallAsync(
         VsCodeInstallation installation, ExtensionSource source, CancellationToken ct = default)
     {
+        if (source is MarketplaceExtension extension &&
+            await TryInstallFromCacheAsync(installation, extension, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null, ct))
+        {
+            return;
+        }
+
         string[] args = source switch
         {
             MarketplaceExtension { Version: null } ext => ["--install-extension", ext.Id],
@@ -99,6 +114,75 @@ public sealed class VsCodeExtensionManager
         if (!result.Success)
         {
             throw new InvalidOperationException($"Installing {source} failed: {Describe(result)}");
+        }
+    }
+
+    /// <returns>Whether it was installed from the install cache.</returns>
+    private async Task<bool> TryInstallFromCacheAsync(
+        VsCodeInstallation installation, MarketplaceExtension extension, HashSet<string> visited,
+        IReadOnlyList<InstalledExtension>? installed, CancellationToken ct)
+    {
+        if (_installCache is null || !visited.Add(extension.Id))
+        {
+            return false;
+        }
+
+        var entry = extension.Version is null
+            ? _installCache.Candidates(InstallCacheKinds.VsCodeExtension, extension.Id).FirstOrDefault()
+            : _installCache.Find(InstallCacheKinds.VsCodeExtension, extension.Id, extension.Version);
+        if (entry is not { Sha256.Length: > 0 } || _installCache.PathOf(entry) is not { } cached)
+        {
+            return false;
+        }
+
+        // Dependencies first, so VS Code does not fetch them from the Marketplace. Best-effort:
+        // whatever is missing, VS Code still downloads.
+        foreach (var dependency in entry.Dependencies ?? [])
+        {
+            try
+            {
+                installed ??= await ListInstalledAsync(installation, ct);
+                if (!installed.Any(i => string.Equals(i.Id, dependency, StringComparison.OrdinalIgnoreCase)) &&
+                    await TryInstallFromCacheAsync(installation, new MarketplaceExtension(dependency, null), visited, installed, ct))
+                {
+                    installed = null; // changed
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // listing failed: let VS Code resolve the dependencies
+            }
+        }
+
+        Directory.CreateDirectory(_platform.CacheDir);
+        var local = Path.Combine(_platform.CacheDir, $"{Guid.NewGuid():N}-{Path.GetFileName(cached)}");
+        try
+        {
+            var hash = await FileDownloader.CopyAsync(cached, local, HashAlgorithmName.SHA256, null, ct);
+            if (!FileDownloader.HashEquals(hash, entry.Sha256))
+            {
+                return false; // damaged copy: from the Marketplace
+            }
+
+            // Fails e.g. when the cached version needs a newer VS Code: the Marketplace then picks
+            // a compatible one.
+            var result = await RunCliAsync(installation, ["--install-extension", local, "--force"], ExtensionTimeoutSeconds, ct);
+            return result.Success;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or ArgumentException)
+        {
+            return false;
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(local);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // best-effort
+            }
         }
     }
 

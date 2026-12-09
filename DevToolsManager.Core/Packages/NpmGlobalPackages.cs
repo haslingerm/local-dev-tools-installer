@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
@@ -17,9 +18,11 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
 
     private readonly IPlatformIntegration _platform;
     private readonly IProcessRunner _runner;
+    private readonly InstallCacheReader? _installCache;
 
-    public NpmGlobalPackages(IPlatformIntegration platform, IProcessRunner runner)
+    public NpmGlobalPackages(IPlatformIntegration platform, IProcessRunner runner, InstallCacheReader? installCache = null)
     {
+        _installCache = installCache;
         _platform = platform;
         _runner = runner;
     }
@@ -54,10 +57,16 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
     /// <summary>Directory of an installed package.</summary>
     public string PackageDir(string id) => Path.Combine([ModulesDir, .. id.Split('/')]);
 
-    public async Task<string> ResolveVersionAsync(string id, string spec, CancellationToken ct = default)
+    public Task<string> ResolveVersionAsync(string id, string spec, CancellationToken ct = default)
     {
         RequireValidId(id);
-        var node = RequireNode();
+        return ResolveVersionAsync(RequireNode(), id, spec, ct);
+    }
+
+    /// <summary>The exact version <paramref name="spec" /> resolves to, asked with the given Node.js.</summary>
+    internal async Task<string> ResolveVersionAsync(NodeToolchain node, string id, string spec, CancellationToken ct)
+    {
+        RequireValidId(id);
         var result = await _runner.RunAsync(
             node.NodeExecutable, [node.NpmCli, "view", $"{id}@{spec}", "version", "--json"], 120, ct, NeutralDirectory());
         if (!result.Success)
@@ -134,10 +143,21 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         Directory.CreateDirectory(Prefix);
         EnsureNodeOnProcessPath(node);
 
-        var result = await _runner.RunAsync(
-            node.NodeExecutable,
-            [node.NpmCli, "install", "--global", "--prefix", Prefix, "--no-fund", "--no-audit", $"{id}@{version}"],
-            NpmTimeoutSeconds, ct, Prefix);
+        List<string> args = [node.NpmCli, "install", "--global", "--prefix", Prefix, "--no-fund", "--no-audit", $"{id}@{version}"];
+        ProcessResult? result = null;
+        if (MirrorInstallCache(id, version) is { } npmCache)
+        {
+            // The packages from the install cache; npm still fetches what it lacks.
+            result = await _runner.RunAsync(
+                node.NodeExecutable, [.. args, "--cache", npmCache, "--prefer-offline"], NpmTimeoutSeconds, ct, Prefix);
+        }
+
+        if (result is not { Success: true })
+        {
+            // Without an install cache, or when installing from it failed (e.g. a damaged package).
+            result = await _runner.RunAsync(node.NodeExecutable, args, NpmTimeoutSeconds, ct, Prefix);
+        }
+
         if (!result.Success)
         {
             throw new InvalidOperationException(
@@ -152,6 +172,90 @@ public sealed partial class NpmGlobalPackages : IGlobalPackageManager
         }
 
         await EnsureOnPathAsync(ct);
+    }
+
+    /// <summary>
+    /// Downloads <paramref name="id" />@<paramref name="version" /> with all its dependencies into
+    /// <paramref name="npmCache" /> (an npm cache directory), as npm would install them on
+    /// <paramref name="rid" />'s platform — install scripts are not run, and the throwaway install
+    /// is removed again. Used to fill an install cache.
+    /// </summary>
+    internal async Task FillNpmCacheAsync(
+        NodeToolchain node, string id, string version, string npmCache, string rid, CancellationToken ct)
+    {
+        RequireValidId(id);
+        var (os, cpu) = NpmPlatform(rid);
+        var prefix = Path.Combine(_platform.CacheDir, $"npm-fill-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(prefix);
+        EnsureNodeOnProcessPath(node);
+        try
+        {
+            var result = await _runner.RunAsync(
+                node.NodeExecutable,
+                [
+                    node.NpmCli, "install", "--global", "--prefix", prefix, "--cache", npmCache,
+                    $"--os={os}", $"--cpu={cpu}", "--ignore-scripts", "--no-fund", "--no-audit", $"{id}@{version}",
+                ],
+                NpmTimeoutSeconds, ct, prefix);
+            if (!result.Success)
+            {
+                throw new InvalidOperationException(
+                    $"npm install {id}@{version} for {rid} failed (exit {result.ExitCode}): " +
+                    (string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr).Trim());
+            }
+        }
+        finally
+        {
+            DirectoryTree.TryDelete(prefix);
+        }
+    }
+
+    /// <summary>npm's <c>--os</c> / <c>--cpu</c> for a RID.</summary>
+    internal static (string Os, string Cpu) NpmPlatform(string rid) =>
+        (rid.StartsWith("win", StringComparison.Ordinal) ? "win32" : rid.StartsWith("osx", StringComparison.Ordinal) ? "darwin" : "linux",
+            rid.EndsWith("arm64", StringComparison.Ordinal) ? "arm64" : "x64");
+
+    /// <summary>The local npm cache that mirrors the install cache's one (below the data dir's cache).</summary>
+    private string LocalNpmCache => Path.Combine(_platform.CacheDir, "npm");
+
+    /// <summary>
+    /// When the install cache has <paramref name="id" />@<paramref name="version" />: copies its npm
+    /// cache (packages and their dependencies) into <see cref="LocalNpmCache" /> — the share is read
+    /// only, and npm writes to its cache — and returns that directory. Files already copied are
+    /// skipped (npm's cache is content-addressed). <c>null</c> without a usable install cache.
+    /// </summary>
+    private string? MirrorInstallCache(string id, string version)
+    {
+        if (_installCache?.Find(InstallCacheKinds.Npm, id, version) is not { } entry ||
+            _installCache.PathOf(entry) is not { } source || !Directory.Exists(source))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+            {
+                var target = Path.Combine(LocalNpmCache, Path.GetRelativePath(source, file));
+                var info = new FileInfo(target);
+                if (info.Exists && info.Length == new FileInfo(file).Length)
+                {
+                    continue;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var tmp = $"{target}.{Guid.NewGuid():N}.tmp";
+                File.Copy(file, tmp);
+                File.Move(tmp, target, true);
+            }
+
+            return LocalNpmCache;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Partly copied is still fine: npm verifies every package and fetches what is missing.
+            return Directory.Exists(LocalNpmCache) ? LocalNpmCache : null;
+        }
     }
 
     public async Task EnsureOnPathAsync(CancellationToken ct = default)

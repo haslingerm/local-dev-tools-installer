@@ -1,4 +1,5 @@
 using DevToolsManager.Cli;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Setup;
@@ -287,6 +288,34 @@ public sealed class CommandLineParserTests
         };
         Assert.Equal(typeof(T), actual);
     }
+
+    [Fact]
+    public void DownloadOnly_WithPlatforms_IsParsed()
+    {
+        var request = AssertSetup(CommandLineParser.Parse(
+            ["setup", "--dotnet", "--download-only", "/tmp/cache", "--platform", "linux-x64,WIN-x64"]));
+
+        Assert.Equal("/tmp/cache", request.DownloadOnly);
+        Assert.Equal(["linux-x64", "win-x64"], request.Platforms);
+    }
+
+    [Fact]
+    public void PlatformAll_ListsEverySupportedPlatform() =>
+        Assert.Equal(InstallCacheBuilder.SupportedPlatforms,
+            AssertSetup(CommandLineParser.Parse(["setup", "--node", "--download-only=c", "--platform=all"])).Platforms);
+
+    [Fact]
+    public void Platform_WithoutDownloadOnly_IsAnError() =>
+        AssertError(CommandLineParser.Parse(["setup", "--node", "--platform", "win-x64"]), "only applies with --download-only");
+
+    [Fact]
+    public void UnknownPlatform_IsAnError() =>
+        AssertError(CommandLineParser.Parse(["setup", "--node", "--download-only", "c", "--platform", "osx-x64"]), "Unknown platform");
+
+    [Fact]
+    public void InstallCache_FromAConfigBlock_IsParsed() =>
+        Assert.Equal("/mnt/share/_install-cache",
+            AssertSetup(CommandLineParser.ParseConfig("dotnet 11\ninstall-cache /mnt/share/_install-cache")).InstallCache);
 
     private static void AssertError(CliCommand command, string expectedFragment)
     {

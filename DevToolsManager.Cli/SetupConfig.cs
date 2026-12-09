@@ -28,6 +28,7 @@ public static class SetupConfig
         "npm-package", "npm-packages", "dotnet-tool", "dotnet-tools",
         "jetbrains-plugin", "jetbrains-plugins", "db-driver", "db-drivers",
         "pi-base-url", "pi-model", "pi-api-key", "pi-api-key-env", "pi-provider",
+        "install-cache", "download-only", "platform", "platforms",
         "dry-run", "ignore-system",
     };
 

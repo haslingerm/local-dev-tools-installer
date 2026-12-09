@@ -28,6 +28,11 @@ namespace DevToolsManager.Core.Install;
 /// <param name="ExtractLimits">
 /// Bounded-extract limits. Pass null to skip bounds (only safe when IsHashVerified is true).
 /// </param>
+/// <param name="CachedArchivePath">
+/// A copy of the archive in the install cache (e.g. on a network share), used instead of the
+/// download when its hash matches <paramref name="ExpectedHash" />; otherwise the archive is
+/// downloaded. Only used for verified installs.
+/// </param>
 /// <param name="CompletionMessage">
 /// Phrase shown in the Done progress event ("SDK 10.0.105 installed successfully.", etc.).
 /// </param>
@@ -42,4 +47,5 @@ public sealed record InstallRequest(
     string TargetInstallDir,
     Func<string, CancellationToken, Task<SmokeTestResult>> SmokeTest,
     ArchiveExtractionLimits? ExtractLimits = null,
-    string CompletionMessage = "Installed successfully.");
+    string CompletionMessage = "Installed successfully.",
+    string? CachedArchivePath = null);

@@ -56,6 +56,12 @@ public static class HelpText
           --config <file>                      Read settings from a setup config file (see below).
           --ignore-system                      Install even if exactly that version is already installed
                                                system-wide (by default such a step is skipped).
+          --install-cache <dir>                Use this install cache instead of looking for one (see below).
+          --download-only <dir>                Install nothing: download everything the setup needs into the
+                                               install cache <dir> instead (adds to an existing one).
+          --platform <rid>[,...]               With --download-only: the platforms to download for —
+                                               linux-x64, linux-arm64, win-x64, win-arm64 or all
+                                               (default: linux-x64,win-x64).
           --dry-run                            Show what would happen; change nothing.
 
         Steps are idempotent: already installed and active → skipped; installed but inactive → activated;
@@ -64,6 +70,16 @@ public static class HelpText
         Every run (and every start of the UI) also sets JETBRAINS_LICENSE_SERVER for the user, so the
         JetBrains IDEs offer the school's license server on activation (override or turn off with
         DEVTOOLS_MANAGER_JETBRAINS_LICENSE_SERVER=<url>|none).
+
+        Install cache: setups are copied from an install cache instead of being downloaded, checked
+        against the vendors' checksums; whatever is missing or damaged there is downloaded. With a
+        cache, 'latest' (and a version line like 'dotnet 11') means the newest version in the cache, so a
+        whole class gets the same versions. The cache is, in this order: --install-cache <dir> (or an
+        'install-cache <dir>' line in a setup block); DEVTOOLS_MANAGER_INSTALL_CACHE=<dir>|none;
+        _install-cache on the all drive (DEVTOOLS_MANAGER_ALL_DRIVE=<dir>, else found from the user name:
+        user ab3x01 → share ab3xall). Fill one with the class's setup block plus --download-only, e.g.
+          DevToolsManager setup --config class.txt --download-only /media/stick/_install-cache
+        JetBrains plugins and database drivers are not cached (the IDEs download them).
 
         Exit codes: 0 success, 1 at least one step failed, 2 invalid usage, 130 cancelled.
 

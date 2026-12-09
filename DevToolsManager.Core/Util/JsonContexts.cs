@@ -3,6 +3,7 @@ using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Catalog.JetBrains;
 using DevToolsManager.Core.Catalog.Node;
 using DevToolsManager.Core.Catalog.VsCode;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Setup;
 
@@ -26,3 +27,12 @@ internal sealed partial class CatalogJsonContext : JsonSerializerContext;
 [JsonSerializable(typeof(AppState))]
 [JsonSerializable(typeof(List<SetupRunRecord>))]
 internal sealed partial class StorageJsonContext : JsonSerializerContext;
+
+/// <summary><c>manifest.json</c> of an install cache; camelCase and indented, as people may read it.</summary>
+[JsonSourceGenerationOptions(
+    WriteIndented = true,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(InstallCacheManifest))]
+internal sealed partial class InstallCacheJsonContext : JsonSerializerContext;

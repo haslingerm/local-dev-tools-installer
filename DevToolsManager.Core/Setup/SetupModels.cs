@@ -67,6 +67,21 @@ public sealed record SetupRequest
     /// <summary>Explicit VS Code CLI for extension installs (otherwise: managed, then system).</summary>
     public string? VsCodeCli { get; init; }
 
+    /// <summary>
+    /// The install cache to use (<c>--install-cache</c>); <c>null</c>: the automatic one (on the all
+    /// drive).
+    /// </summary>
+    public string? InstallCache { get; init; }
+
+    /// <summary>
+    /// Fill the install cache in this directory with everything the request needs (for
+    /// <see cref="Platforms" />) instead of installing it (<c>--download-only</c>).
+    /// </summary>
+    public string? DownloadOnly { get; init; }
+
+    /// <summary>Platforms (RIDs) to download for with <see cref="DownloadOnly" />; empty: the default ones.</summary>
+    public IReadOnlyList<string> Platforms { get; init; } = [];
+
     /// <summary>Resolve and report only; change nothing.</summary>
     public bool DryRun { get; init; }
 

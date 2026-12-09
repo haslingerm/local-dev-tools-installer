@@ -14,20 +14,6 @@ namespace DevToolsManager.Core.Install;
 /// </summary>
 public sealed class ProductInstaller
 {
-    private const long DownloadSizeTolerance = 64 * 1024;
-
-    // Download progress is reported at most this often; reporting every 80 KB chunk
-    // floods the UI dispatcher with thousands of callbacks per install.
-    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(100);
-
-    // HttpClient.Timeout only covers getting the response headers; a connection that stops
-    // delivering data mid-body would otherwise hang the install forever.
-    internal static TimeSpan StallTimeout { get; set; } = TimeSpan.FromSeconds(90);
-
-    // Waits before the retries of a download that failed in a way that may pass (connection
-    // dropped or stalled, server error); the download starts over.
-    internal static TimeSpan[] RetryDelays { get; set; } = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)];
-
     // Leftover staging / backup directories of crashed installs are removed after this long.
     private static readonly TimeSpan LeftoverAge = TimeSpan.FromDays(1);
 
@@ -84,7 +70,7 @@ public sealed class ProductInstaller
         else
         {
             PathSafety.RequireValidFileName(request.FileName, nameof(request.FileName));
-            (archivePath, var downloadedHash) = await DownloadAsync(request, progress, ct);
+            (archivePath, var downloadedHash) = await FetchArchiveAsync(request, progress, ct);
             downloadedPath = archivePath;
             try
             {
@@ -189,129 +175,59 @@ public sealed class ProductInstaller
         return targetInstallDir;
     }
 
-    /// <returns>The downloaded archive and its hash (hex, computed while downloading).</returns>
-    private async Task<(string Path, string Hash)> DownloadAsync(
-        InstallRequest request,
-        IProgress<InstallProgress>? progress,
-        CancellationToken ct)
-    {
-        for (var attempt = 0; ; attempt++)
-        {
-            try
-            {
-                return await DownloadOnceAsync(request, progress, ct);
-            }
-            catch (Exception ex) when (attempt < RetryDelays.Length && IsTransient(ex, ct))
-            {
-                await Task.Delay(RetryDelays[attempt], ct);
-            }
-        }
-    }
-
-    /// <summary>Failures a new attempt may get past; not ones the server or the catalog answered clearly (404, size).</summary>
-    private static bool IsTransient(Exception ex, CancellationToken ct) => ex switch
-    {
-        OperationCanceledException when ct.IsCancellationRequested => false,
-        HttpRequestException { StatusCode: { } status } => (int)status >= 500 || status == System.Net.HttpStatusCode.RequestTimeout ||
-                                                          status == System.Net.HttpStatusCode.TooManyRequests,
-        HttpRequestException => true,  // no response: connection refused / reset, DNS
-        TimeoutException => true,      // stalled
-        TaskCanceledException => true, // HttpClient.Timeout while waiting for the headers
-        IOException => true,           // connection dropped mid-body
-        _ => false,
-    };
-
-    private async Task<(string Path, string Hash)> DownloadOnceAsync(
+    /// <summary>
+    /// The archive as a local file in the cache dir: copied from the install cache when it has a
+    /// copy, otherwise (or when that copy is unreadable or damaged) downloaded.
+    /// </summary>
+    /// <returns>The local archive and its hash (hex, computed while copying / downloading).</returns>
+    private async Task<(string Path, string Hash)> FetchArchiveAsync(
         InstallRequest request,
         IProgress<InstallProgress>? progress,
         CancellationToken ct)
     {
         Directory.CreateDirectory(_platform.CacheDir);
-        // Unique names: two concurrent downloads of the same archive (the desktop app and a
-        // headless setup) must neither share a handle nor delete each other's file when done. The
-        // final name keeps the file name at the end, as the extractor picks the format by extension.
-        var unique = Guid.NewGuid().ToString("N");
-        var partPath = PathSafety.CombineSafe(_platform.CacheDir, $"{request.FileName}.{unique}.part");
-        var finalPath = PathSafety.CombineSafe(_platform.CacheDir, $"{unique}-{request.FileName}");
+        // Unique name: two concurrent downloads of the same archive (the desktop app and a
+        // headless setup) must not delete each other's file when done. The file name stays at the
+        // end, as the extractor picks the format by extension.
+        var local = PathSafety.CombineSafe(_platform.CacheDir, $"{Guid.NewGuid():N}-{request.FileName}");
 
-        try
+        if (request.CachedArchivePath is { } cached && request.IsHashVerified)
         {
-            using var response = await _http.GetAsync(
-                request.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
-
-            var total = response.Content.Headers.ContentLength
-                ?? (request.ExpectedSize > 0 ? request.ExpectedSize : null);
-            var maxAllowed = request.ExpectedSize > 0
-                ? request.ExpectedSize + DownloadSizeTolerance
-                : long.MaxValue;
-
-            using var hash = IncrementalHash.CreateHash(request.HashAlgorithm);
-            await using (var src = await response.Content.ReadAsStreamAsync(ct))
-            await using (var dest = File.Create(partPath))
+            string problem;
+            try
             {
-                var buf = new byte[81920];
-                long downloaded = 0;
-                int read;
-                var sinceLastReport = Stopwatch.StartNew();
-                using var stall = CancellationTokenSource.CreateLinkedTokenSource(ct);
-
-                while ((read = await ReadWithStallTimeoutAsync(src, buf, stall, ct)) > 0)
+                progress?.Report(new InstallProgress(0, null, InstallPhase.Downloading, "Copying from the install cache..."));
+                var hash = await FileDownloader.CopyAsync(cached, local, request.HashAlgorithm, progress, ct);
+                if (FileDownloader.HashEquals(hash, request.ExpectedHash))
                 {
-                    downloaded += read;
-                    if (downloaded > maxAllowed)
-                    {
-                        throw new InvalidOperationException(
-                            $"Download exceeds expected size {request.ExpectedSize} bytes (received {downloaded}).");
-                    }
-                    hash.AppendData(buf, 0, read);
-                    await dest.WriteAsync(buf.AsMemory(0, read), ct);
-
-                    if (sinceLastReport.Elapsed >= ProgressInterval)
-                    {
-                        progress?.Report(new InstallProgress(downloaded, total, InstallPhase.Downloading));
-                        sinceLastReport.Restart();
-                    }
+                    return (local, hash);
                 }
 
-                progress?.Report(new InstallProgress(downloaded, total, InstallPhase.Downloading));
-
-                if (request.ExpectedSize > 0 && downloaded < request.ExpectedSize - DownloadSizeTolerance)
-                {
-                    throw new InvalidOperationException(
-                        $"Download truncated: expected {request.ExpectedSize} bytes, received {downloaded}.");
-                }
+                problem = "its checksum does not match";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException)
+            {
+                problem = ex.Message;
             }
 
-            File.Move(partPath, finalPath, true);
-            return (finalPath, Convert.ToHexString(hash.GetHashAndReset()));
-        }
-        catch
-        {
-            TryDeleteFile(partPath);
-            throw;
-        }
-    }
+            TryDeleteFile(local);
+            if (string.IsNullOrEmpty(request.DownloadUrl))
+            {
+                throw new InvalidOperationException($"The install cache copy of {request.FileName} is unusable ({problem}).");
+            }
 
-    /// <summary>One read that fails when no data arrives within <see cref="StallTimeout" />.</summary>
-    private static async ValueTask<int> ReadWithStallTimeoutAsync(
-        Stream src, byte[] buf, CancellationTokenSource stall, CancellationToken ct)
-    {
-        stall.CancelAfter(StallTimeout);
-        try
-        {
-            return await src.ReadAsync(buf, stall.Token);
+            progress?.Report(new InstallProgress(0, null, InstallPhase.Downloading,
+                $"The install cache copy is unusable ({problem}); downloading instead."));
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            throw new TimeoutException(
-                $"The download stalled: no data received for {StallTimeout.TotalSeconds:0} seconds. Check the network connection and try again.");
-        }
+
+        var downloaded = await FileDownloader.DownloadAsync(
+            _http, request.DownloadUrl, local, request.HashAlgorithm, request.ExpectedSize, progress, ct);
+        return (local, downloaded);
     }
 
     private static void CheckHash(string actual, string expectedHash, bool required)
     {
-        if (required && !actual.Equals(expectedHash.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+        if (required && !FileDownloader.HashEquals(actual, expectedHash))
         {
             throw new InvalidOperationException(
                 $"Hash mismatch.\nExpected: {expectedHash}\nActual:   {actual}");

@@ -38,7 +38,8 @@ public sealed partial class JetBrainsCatalogClient
     public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
         IdeProduct product,
         bool latestOnly = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? rid = null)
     {
         if (IdeProductInfo.Family(product) != IdeFamily.JetBrains)
         {
@@ -61,7 +62,7 @@ public sealed partial class JetBrainsCatalogClient
             return [];
         }
 
-        var downloadKey = DownloadKeyForRid(_platform.CurrentRid);
+        var downloadKey = DownloadKeyForRid(rid ?? _platform.CurrentRid);
         var result = new List<IdeRelease>();
 
         foreach (var dto in releases)

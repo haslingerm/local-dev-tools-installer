@@ -35,12 +35,13 @@ public sealed partial class NodeCatalogClient
     /// default for "install Node.js". The LTS codename (e.g. "Jod") is reported as
     /// <see cref="IdeRelease.Build" />; it is empty for non-LTS ("Current") releases.
     /// </summary>
-    public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(bool latestOnly = false, CancellationToken ct = default)
+    public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
+        bool latestOnly = false, CancellationToken ct = default, string? rid = null)
     {
         var json = await CatalogCache.FetchAsync(
             _http, _platform.CacheDir, "node-index.json", $"{DistUrl}/index.json", false, ct);
         var entries = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.ListNodeIndexEntryDto) ?? [];
-        var (fileKey, archiveSuffix) = DistFile(_platform.CurrentRid);
+        var (fileKey, archiveSuffix) = DistFile(rid ?? _platform.CurrentRid);
 
         var releases = entries
             .Where(e => e.Files.Contains(fileKey))

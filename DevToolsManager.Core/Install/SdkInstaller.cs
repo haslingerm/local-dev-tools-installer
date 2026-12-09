@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
@@ -16,12 +17,15 @@ public sealed class SdkInstaller
     private readonly IPlatformIntegration _platform;
     private readonly ProductInstaller _productInstaller;
     private readonly SdkSmokeTest _smokeTest;
+    private readonly InstallCacheReader _installCache;
 
     public SdkInstaller(
         IPlatformIntegration platform,
         ProductInstaller productInstaller,
-        IProcessRunner runner)
+        IProcessRunner runner,
+        InstallCacheReader installCache)
     {
+        _installCache = installCache;
         _platform = platform;
         _productInstaller = productInstaller;
         _smokeTest = new SdkSmokeTest(runner);
@@ -52,8 +56,15 @@ public sealed class SdkInstaller
             TargetInstallDir: targetInstallDir,
             SmokeTest: (dir, c) => _smokeTest.TestInstallAsync(dir, release.Version, c),
             ExtractLimits: release.IsHashVerified ? null : new ArchiveExtractionLimits(),
-            CompletionMessage: $"SDK {release.Version} installed successfully.");
+            CompletionMessage: $"SDK {release.Version} installed successfully.",
+            CachedArchivePath: release.CachedPath ?? CachedCopy(release));
 
         return _productInstaller.InstallAsync(request, progress, ct);
     }
+
+    /// <summary>The install cache's copy of this SDK (verified against the release's checksum when used).</summary>
+    private string? CachedCopy(SdkRelease release) =>
+        release.SideloadPath is null && _installCache.Find(InstallCacheKinds.DotnetSdk, "dotnet", release.Version) is { } entry
+            ? _installCache.PathOf(entry)
+            : null;
 }

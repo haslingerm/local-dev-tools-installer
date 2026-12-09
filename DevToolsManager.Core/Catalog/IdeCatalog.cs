@@ -20,12 +20,12 @@ public sealed class IdeCatalog
     }
 
     public Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
-        IdeProduct product, bool latestOnly = false, CancellationToken ct = default) =>
+        IdeProduct product, bool latestOnly = false, CancellationToken ct = default, string? rid = null) =>
         IdeProductInfo.Family(product) switch
         {
-            IdeFamily.JetBrains => _jetBrains.GetReleasesAsync(product, latestOnly, ct),
-            IdeFamily.VsCode => _vsCode.GetReleasesAsync(latestOnly, ct),
-            IdeFamily.NodeJs => _node.GetReleasesAsync(latestOnly, ct),
+            IdeFamily.JetBrains => _jetBrains.GetReleasesAsync(product, latestOnly, ct, rid),
+            IdeFamily.VsCode => _vsCode.GetReleasesAsync(latestOnly, ct, rid),
+            IdeFamily.NodeJs => _node.GetReleasesAsync(latestOnly, ct, rid),
             _ => throw new ArgumentOutOfRangeException(nameof(product), product, null),
         };
 

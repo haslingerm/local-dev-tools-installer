@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Packages;
@@ -139,6 +140,9 @@ public static partial class CommandLineParser
         var jetBrainsPlugins = new List<JetBrainsPluginRequest>();
         var databaseDrivers = new List<DatabaseDriverRequest>();
         string? vsCodeCli = null;
+        string? installCache = null;
+        string? downloadOnly = null;
+        var platforms = new List<string>();
         string? piBaseUrl = null;
         string? piApiKey = null;
         string? piModel = null;
@@ -307,6 +311,54 @@ public static partial class CommandLineParser
 
                     break;
                 }
+                case "--install-cache":
+                {
+                    installCache = RequiredValue();
+                    if (installCache is null)
+                    {
+                        return new CliError("--install-cache needs a directory (one with a manifest.json from --download-only).");
+                    }
+
+                    break;
+                }
+                case "--download-only":
+                {
+                    downloadOnly = RequiredValue();
+                    if (downloadOnly is null)
+                    {
+                        return new CliError("--download-only needs the directory to download into.");
+                    }
+
+                    break;
+                }
+                case "--platform" or "--platforms":
+                {
+                    var value = RequiredValue();
+                    if (value is null)
+                    {
+                        return new CliError(
+                            $"{name} needs one or more of {string.Join(", ", InstallCacheBuilder.SupportedPlatforms)} (or 'all').");
+                    }
+
+                    foreach (var rid in value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                    {
+                        if (rid.Equals("all", StringComparison.OrdinalIgnoreCase))
+                        {
+                            platforms.AddRange(InstallCacheBuilder.SupportedPlatforms);
+                        }
+                        else if (InstallCacheBuilder.SupportedPlatforms.Contains(rid.ToLowerInvariant()))
+                        {
+                            platforms.Add(rid.ToLowerInvariant());
+                        }
+                        else
+                        {
+                            return new CliError(
+                                $"Unknown platform '{rid}'. Use {string.Join(", ", InstallCacheBuilder.SupportedPlatforms)} or 'all'.");
+                        }
+                    }
+
+                    break;
+                }
                 case "--vscode-cli":
                 {
                     vsCodeCli = RequiredValue();
@@ -408,9 +460,22 @@ public static partial class CommandLineParser
             JetBrainsPlugins = jetBrainsPlugins,
             DatabaseDrivers = databaseDrivers,
             VsCodeCli = vsCodeCli,
+            InstallCache = installCache,
+            DownloadOnly = downloadOnly,
+            Platforms = platforms.Distinct().ToList(),
             DryRun = dryRun,
             IgnoreSystemInstalls = ignoreSystem,
         };
+
+        if (platforms.Count > 0 && downloadOnly is null)
+        {
+            return new CliError("--platform only applies with --download-only (an install is for this computer).");
+        }
+
+        if (downloadOnly is not null && (piModelConfig is not null || vsCodeCli is not null))
+        {
+            return new CliError("--download-only only downloads: leave out the pi model and --vscode-cli options.");
+        }
 
         return request.IsEmpty
             ? new CliError("Nothing to do: name at least one component (e.g. --dotnet, --rider, --vscode).")

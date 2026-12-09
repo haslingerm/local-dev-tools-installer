@@ -8,6 +8,7 @@ using DevToolsManager.Core.Catalog.JetBrains;
 using DevToolsManager.Core.Catalog.Node;
 using DevToolsManager.Core.Catalog.VsCode;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Pi;
 using DevToolsManager.Core.Platform;
@@ -206,7 +207,7 @@ public sealed class ReviewRegressionTests
             new NodeCatalogClient(http, platform));
 
         return new IdeInstaller(platform, new ProductInstaller(http, platform), catalog,
-            new StateManager(platform), Substitute.For<IProcessRunner>());
+            new StateManager(platform), Substitute.For<IProcessRunner>(), new InstallCacheReader(platform, _ => "none"));
     }
 
     [SupportedOSPlatform("linux")]

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using DevToolsManager.Core.Catalog;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Platform;
 using DevToolsManager.Core.Process;
@@ -21,14 +22,17 @@ public sealed class IdeInstaller
     private readonly IdeCatalog _catalog;
     private readonly StateManager _stateManager;
     private readonly IdeSmokeTest _smokeTest;
+    private readonly InstallCacheReader _installCache;
 
     public IdeInstaller(
         IPlatformIntegration platform,
         ProductInstaller productInstaller,
         IdeCatalog catalog,
         StateManager stateManager,
-        IProcessRunner runner)
+        IProcessRunner runner,
+        InstallCacheReader installCache)
     {
+        _installCache = installCache;
         _platform = platform;
         _productInstaller = productInstaller;
         _catalog = catalog;
@@ -57,7 +61,8 @@ public sealed class IdeInstaller
 
         // Resolve the SHA-256 before kicking off the (much larger) archive download — fail fast
         // if the catalog is broken.
-        var (expectedHash, isVerified) = await ResolveExpectedHashAsync(release, ct);
+        var cached = release.SideloadPath is null ? _installCache.FindIde(release.Product, release.Version) : null;
+        var (expectedHash, isVerified) = await ResolveExpectedHashAsync(release, cached, ct);
 
         var displayName = IdeProductInfo.DisplayName(release.Product);
         var request = new InstallRequest(
@@ -72,7 +77,8 @@ public sealed class IdeInstaller
             SmokeTest: (stagingDir, c) => _smokeTest.TestInstallAsync(
                 release, ResolveIdeRoot(stagingDir, release.Product), c),
             ExtractLimits: isVerified ? null : new ArchiveExtractionLimits(),
-            CompletionMessage: $"{displayName} {release.Version} installed.");
+            CompletionMessage: $"{displayName} {release.Version} installed.",
+            CachedArchivePath: release.CachedPath ?? cached?.CachedPath);
 
         var installedDir = await _productInstaller.InstallAsync(request, progress, ct);
         await ActivateInstalledDirAsync(release.Product, release.Version, installedDir, ct);
@@ -85,11 +91,28 @@ public sealed class IdeInstaller
     /// release is verified against that release's checksum too; only when the catalog has no
     /// checksum for it or cannot be reached (offline use) is it installed unverified.
     /// </summary>
-    private async Task<(string Hash, bool IsVerified)> ResolveExpectedHashAsync(IdeRelease release, CancellationToken ct)
+    private async Task<(string Hash, bool IsVerified)> ResolveExpectedHashAsync(
+        IdeRelease release, IdeRelease? cached, CancellationToken ct)
     {
         if (release.SideloadPath is null)
         {
-            return (await _catalog.FetchSha256Async(release, ct), true);
+            // Inline: from the VS Code catalog, or from the install cache's manifest (taken from
+            // the vendor's catalog when the cache was filled).
+            if (release.Sha256 is { Length: 64 } inline)
+            {
+                return (inline, true);
+            }
+
+            try
+            {
+                return (await _catalog.FetchSha256Async(release, ct), true);
+            }
+            catch (Exception ex) when (cached?.Sha256 is { Length: 64 } &&
+                                       (ex is HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested)))
+            {
+                // Offline, but the install cache has this release with its checksum.
+                return (cached.Sha256, true);
+            }
         }
 
         if (string.IsNullOrEmpty(release.Sha256) && string.IsNullOrEmpty(release.ChecksumUrl))

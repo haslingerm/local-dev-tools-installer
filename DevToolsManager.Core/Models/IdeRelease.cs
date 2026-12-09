@@ -20,4 +20,7 @@ public record IdeRelease(
     public string? Sha256 { get; init; }
     public string? SideloadPath { get; init; }
     public bool HasSideload => SideloadPath is not null;
+
+    /// <summary>A copy in the install cache: installs copy it instead of downloading (when its checksum matches).</summary>
+    public string? CachedPath { get; init; }
 }

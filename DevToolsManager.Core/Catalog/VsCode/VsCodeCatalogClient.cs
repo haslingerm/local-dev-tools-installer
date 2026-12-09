@@ -33,9 +33,11 @@ public sealed partial class VsCodeCatalogClient
     [GeneratedRegex("^[0-9a-fA-F]{64}$")]
     private static partial Regex Sha256HexRegex();
 
-    public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(bool latestOnly = false, CancellationToken ct = default)
+    public async Task<IReadOnlyList<IdeRelease>> GetReleasesAsync(
+        bool latestOnly = false, CancellationToken ct = default, string? rid = null)
     {
-        var platform = PlatformId(_platform.CurrentRid);
+        rid ??= _platform.CurrentRid;
+        var platform = PlatformId(rid);
 
         if (latestOnly)
         {
@@ -45,7 +47,7 @@ public sealed partial class VsCodeCatalogClient
             var latest = JsonSerializer.Deserialize(json, CatalogJsonContext.Default.VsCodeBuildDto);
 
             return latest is not null && PathSafety.IsValidIdeVersion(latest.ProductVersion)
-                ? [ToRelease(latest.ProductVersion, latest.Version, platform) with { Sha256 = ValidSha256(latest.Sha256Hash) }]
+                ? [ToRelease(latest.ProductVersion, latest.Version, rid) with { Sha256 = ValidSha256(latest.Sha256Hash) }]
                 : [];
         }
 
@@ -56,7 +58,7 @@ public sealed partial class VsCodeCatalogClient
 
         return versions
             .Where(PathSafety.IsValidIdeVersion)
-            .Select(v => ToRelease(v, "", platform))
+            .Select(v => ToRelease(v, "", rid))
             .ToList();
     }
 
@@ -91,14 +93,14 @@ public sealed partial class VsCodeCatalogClient
         string.Create(CultureInfo.InvariantCulture,
             $"VSCode-{PlatformId(rid)}-{version}{(rid.StartsWith("win", StringComparison.Ordinal) ? ".zip" : ".tar.gz")}");
 
-    private IdeRelease ToRelease(string version, string commit, string platform) => new(
+    private static IdeRelease ToRelease(string version, string commit, string rid) => new(
         IdeProduct.VsCode,
         version,
         commit,
-        $"{BaseUrl}/{version}/{platform}/stable",
-        $"{BaseUrl}/api/versions/{version}/{platform}/stable",
+        $"{BaseUrl}/{version}/{PlatformId(rid)}/stable",
+        $"{BaseUrl}/api/versions/{version}/{PlatformId(rid)}/stable",
         0,
-        ArchiveFileName(_platform.CurrentRid, version));
+        ArchiveFileName(rid, version));
 
     private static string? ValidSha256(string? value) =>
         value is not null && Sha256HexRegex().IsMatch(value) ? value : null;

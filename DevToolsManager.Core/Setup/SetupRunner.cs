@@ -2,6 +2,7 @@ using System.Diagnostics;
 using DevToolsManager.Core.Catalog;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.Models;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
@@ -45,6 +46,7 @@ public sealed class SetupRunner
     private readonly IPlatformIntegration _platform;
     private readonly JetBrainsIdeLocator _jetBrainsIdes;
     private readonly JetBrainsCustomizer _jetBrains;
+    private readonly InstallCacheReader _installCache;
 
     public SetupRunner(
         ReleasesCatalogClient dotnetCatalog,
@@ -63,8 +65,10 @@ public sealed class SetupRunner
         DotnetToolPackages dotnetTools,
         IPlatformIntegration platform,
         JetBrainsIdeLocator jetBrainsIdes,
-        JetBrainsCustomizer jetBrains)
+        JetBrainsCustomizer jetBrains,
+        InstallCacheReader installCache)
     {
+        _installCache = installCache;
         _platform = platform;
         _jetBrainsIdes = jetBrainsIdes;
         _jetBrains = jetBrains;
@@ -99,6 +103,22 @@ public sealed class SetupRunner
     /// </summary>
     public async Task RunAsync(
         SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct = default)
+    {
+        // A location given for this run (--install-cache / a setup block), else the automatic one.
+        _installCache.UseLocation(request.InstallCache);
+        try
+        {
+            output.WriteLine(_installCache.Describe());
+            await RunStepsAsync(request, output, results, ct);
+        }
+        finally
+        {
+            _installCache.UseLocation(null);
+        }
+    }
+
+    private async Task RunStepsAsync(
+        SetupRequest request, ISetupOutput output, ICollection<StepResult> results, CancellationToken ct)
     {
         // Always (also on the very first run): the school's JetBrains license server.
         if (JetBrainsLicenseServer.Configured() is not null)
@@ -307,7 +327,7 @@ public sealed class SetupRunner
         foreach (var package in request.Packages.Where(p => p.Kind == kind))
         {
             results.Add(await RunStepAsync($"{manager.DisplayKind} {package.Id}", output,
-                () => PackageAsync(manager, package, request.DryRun, toolchainInThisRun, ct), ct));
+                () => PackageAsync(manager, package, request.DryRun, toolchainInThisRun, _installCache, ct), ct));
         }
     }
 
@@ -316,7 +336,8 @@ public sealed class SetupRunner
     /// version; skipped when exactly that version is installed.
     /// </summary>
     private static async Task<StepResult> PackageAsync(
-        IGlobalPackageManager manager, PackageRequest package, bool dryRun, bool toolchainInThisRun, CancellationToken ct)
+        IGlobalPackageManager manager, PackageRequest package, bool dryRun, bool toolchainInThisRun,
+        InstallCacheReader installCache, CancellationToken ct)
     {
         var step = $"{manager.DisplayKind} {package.Id}";
         var spec = package.Version switch
@@ -332,7 +353,10 @@ public sealed class SetupRunner
                 : new StepFailed(step, missing);
         }
 
-        var target = await manager.ResolveVersionAsync(package.Id, spec, ct);
+        // A version the install cache holds wins (the whole class gets the same one, without
+        // downloads); otherwise the registry decides.
+        var target = installCache.ResolvePackageVersion(CacheKind(manager.Kind), package.Id, spec)
+                     ?? await manager.ResolveVersionAsync(package.Id, spec, ct);
         var installed = manager.InstalledVersion(package.Id);
         var same = string.Equals(installed, target, StringComparison.OrdinalIgnoreCase);
 
@@ -356,6 +380,9 @@ public sealed class SetupRunner
             ? $"installed {target} in {manager.BinDir}"
             : $"changed {installed} → {target} ({manager.BinDir})");
     }
+
+    private static string CacheKind(PackageKind kind) =>
+        kind == PackageKind.Npm ? InstallCacheKinds.Npm : InstallCacheKinds.DotnetTool;
 
     private static async Task<StepResult> RunStepAsync(
         string step, ISetupOutput output, Func<Task<StepResult>> run, CancellationToken ct)
@@ -391,26 +418,32 @@ public sealed class SetupRunner
         VersionRequest version, bool dryRun, bool ignoreSystem, ISetupOutput output, CancellationToken ct)
     {
         const string Step = ".NET SDK";
-        var index = await _dotnetCatalog.GetIndexAsync(ct);
-
-        string? exactSdk = null;
-        var channel = version switch
-        {
-            LatestVersion => DotnetReleaseSelector.LatestStableChannel(index),
-            SpecificVersion specific => FindChannel(index, specific.Version, out exactSdk),
-        };
-        if (channel is null)
-        {
-            return new StepFailed(Step, $"No .NET channel matches '{Describe(version)}'.");
-        }
-
-        var releases = await _dotnetCatalog.GetReleasesForChannelAsync(channel, ct);
-        var release = exactSdk is null
-            ? DotnetReleaseSelector.LatestSdk(releases)
-            : releases.FirstOrDefault(r => string.Equals(r.Version, exactSdk, StringComparison.OrdinalIgnoreCase));
+        // A version the install cache holds wins: the whole class gets the same one, without
+        // downloads (and without the catalog).
+        var release = _installCache.ResolveSdk(version);
         if (release is null)
         {
-            return new StepFailed(Step, $"No SDK '{exactSdk ?? channel.ChannelVersion}' for this platform.");
+            var index = await _dotnetCatalog.GetIndexAsync(ct);
+
+            string? exactSdk = null;
+            var channel = version switch
+            {
+                LatestVersion => DotnetReleaseSelector.LatestStableChannel(index),
+                SpecificVersion specific => FindChannel(index, specific.Version, out exactSdk),
+            };
+            if (channel is null)
+            {
+                return new StepFailed(Step, $"No .NET channel matches '{Describe(version)}'.");
+            }
+
+            var releases = await _dotnetCatalog.GetReleasesForChannelAsync(channel, ct);
+            release = exactSdk is null
+                ? DotnetReleaseSelector.LatestSdk(releases)
+                : releases.FirstOrDefault(r => string.Equals(r.Version, exactSdk, StringComparison.OrdinalIgnoreCase));
+            if (release is null)
+            {
+                return new StepFailed(Step, $"No SDK '{exactSdk ?? channel.ChannelVersion}' for this platform.");
+            }
         }
 
         var installed = _sdkDiscovery.Scan(_state.Load().ActiveVersion).FirstOrDefault(s =>
@@ -454,7 +487,7 @@ public sealed class SetupRunner
     }
 
     /// <summary><c>11</c> / <c>11.0</c> select a channel; <c>11.0.100</c> an exact SDK in channel 11.0.</summary>
-    private static ReleasesIndexEntry? FindChannel(
+    internal static ReleasesIndexEntry? FindChannel(
         IReadOnlyList<ReleasesIndexEntry> index, string version, out string? exactSdk)
     {
         var parts = version.Split('.');
@@ -468,17 +501,23 @@ public sealed class SetupRunner
         IdeProduct product, VersionRequest version, bool dryRun, bool ignoreSystem, ISetupOutput output, CancellationToken ct)
     {
         var step = IdeProductInfo.DisplayName(product);
-        var releases = await _ideCatalog.GetReleasesAsync(product, version switch
+        // A version the install cache holds wins (see DotnetAsync).
+        var release = _installCache.ResolveIde(product, version);
+        if (release is null)
         {
-            LatestVersion => true,
-            SpecificVersion => false,
-        }, ct);
+            var releases = await _ideCatalog.GetReleasesAsync(product, version switch
+            {
+                LatestVersion => true,
+                SpecificVersion => false,
+            }, ct);
 
-        var release = version switch
-        {
-            LatestVersion => releases.FirstOrDefault(),
-            SpecificVersion specific => MatchVersion(releases, specific.Version, r => r.Version),
-        };
+            release = version switch
+            {
+                LatestVersion => releases.FirstOrDefault(),
+                SpecificVersion specific => MatchVersion(releases, specific.Version, r => r.Version),
+            };
+        }
+
         if (release is null)
         {
             return new StepFailed(step, $"No release matches '{Describe(version)}' for this platform.");
@@ -529,11 +568,13 @@ public sealed class SetupRunner
             return new StepSucceeded(Step, $"would install {Describe(version)} once Node.js is installed");
         }
 
-        var target = await _pi.ResolveVersionAsync(version switch
+        var spec = version switch
         {
             LatestVersion => "latest",
             SpecificVersion specific => specific.Version,
-        }, ct);
+        };
+        var target = _installCache.ResolvePackageVersion(InstallCacheKinds.Npm, PiAgentManager.PackageName, spec)
+                     ?? await _pi.ResolveVersionAsync(spec, ct);
         var installed = _pi.InstalledVersion();
 
         if (installed is null && !ignoreSystem && await FindSystemInstallAsync(SystemTool.Pi, target, ct) is { } system)
@@ -709,50 +750,4 @@ public sealed class SetupRunner
         LatestVersion => "latest",
         SpecificVersion specific => specific.Version,
     };
-
-    /// <summary>
-    /// Synchronous, throttled progress for line-based output: reports phase changes and every
-    /// 10% of a download (no carriage-return tricks, so logs and CI output stay readable).
-    /// </summary>
-    private sealed class ConsoleProgress(ISetupOutput output) : IProgress<InstallProgress>
-    {
-        private InstallPhase? _lastPhase;
-        private int _lastDecile = -1;
-        private readonly Stopwatch _sinceLastBytes = Stopwatch.StartNew();
-
-        public void Report(InstallProgress value)
-        {
-            lock (this)
-            {
-                if (value.Phase == InstallPhase.Downloading)
-                {
-                    if (value.Percent is { } percent)
-                    {
-                        var decile = (int)(percent / 10);
-                        if (decile != _lastDecile)
-                        {
-                            _lastDecile = decile;
-                            output.WriteLine($"    downloading… {decile * 10}%");
-                        }
-                    }
-                    else if (_sinceLastBytes.Elapsed > TimeSpan.FromSeconds(5))
-                    {
-                        _sinceLastBytes.Restart();
-                        output.WriteLine($"    downloading… {value.Bytes / 1_048_576} MB");
-                    }
-
-                    _lastPhase = value.Phase;
-
-                    return;
-                }
-
-                if (value.Phase != _lastPhase)
-                {
-                    _lastPhase = value.Phase;
-                    var text = string.IsNullOrEmpty(value.Message) ? value.Phase.ToString() : value.Message;
-                    output.WriteLine($"    {text.ToLowerInvariant().TrimEnd('.')}");
-                }
-            }
-        }
-    }
 }

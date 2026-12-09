@@ -5,6 +5,7 @@ using DevToolsManager.Core.Catalog.Node;
 using DevToolsManager.Core.Catalog.VsCode;
 using DevToolsManager.Core.Discovery;
 using DevToolsManager.Core.Install;
+using DevToolsManager.Core.InstallCache;
 using DevToolsManager.Core.JetBrains;
 using DevToolsManager.Core.Packages;
 using DevToolsManager.Core.Pi;
@@ -57,6 +58,9 @@ public static class ServiceRegistration
         sc.AddSingleton<VsCodeCatalogClient>();
         sc.AddSingleton<NodeCatalogClient>();
         sc.AddSingleton<IdeCatalog>();
+        sc.AddSingleton<InstallCacheReader>();
+        sc.AddSingleton<InstallCacheBuilder>();
+        sc.AddSingleton<VsCodeMarketplaceClient>();
         sc.AddSingleton<ProductInstaller>();
         sc.AddSingleton<SdkInstaller>();
         sc.AddSingleton<IdeInstaller>();

@@ -27,11 +27,12 @@ public sealed class ReleasesCatalogClient
 
     public async Task<IReadOnlyList<SdkRelease>> GetReleasesForChannelAsync(
         ReleasesIndexEntry channel,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? rid = null)
     {
         PathSafety.RequireValidChannelVersion(channel.ChannelVersion, nameof(channel.ChannelVersion));
 
-        var rid = _platform.CurrentRid;
+        rid ??= _platform.CurrentRid;
         var cacheKey = $"releases-{channel.ChannelVersion}.json";
         var json = await FetchWithCacheAsync(cacheKey, channel.ReleasesJsonUrl, ct);
 

@@ -112,6 +112,12 @@ public sealed partial class ClassSetupViewModel : ViewModelBase
             return;
         }
 
+        if (setup.Request.DownloadOnly is not null)
+        {
+            ErrorMessage = "'download-only' fills an install cache: run it on the command line (DevToolsManager setup --config <file>).";
+            return;
+        }
+
         var request = setup.Request with { DryRun = dryRun };
         var output = new UiOutput(this);
         var results = new List<StepResult>();

@@ -305,6 +305,51 @@ it the default, and keeps all other providers and settings. `models.json` is rea
 (on Linux: mode `0600`). Keys starting with `!` are rejected because pi would execute them as a
 shell command.
 
+## Install cache (the class's all drive)
+
+So a class of students does not download the same gigabytes thirty times, installs can copy
+the archives and packages from an **install cache**, a directory with a `manifest.json`. That is
+usually `_install-cache` on the class's read-only all drive. Every copied file is checked against
+the vendor's checksum recorded in the manifest. Anything missing or damaged in the cache is
+downloaded as usual, so a cache never stops an install.
+
+With a cache, `latest` and version lines (`dotnet 11`, `node 24`, `dotnet-tool dotnet-ef@9`) mean
+the newest version **in the cache**. That way the whole class gets the same versions, and the
+catalogs are not even asked. Exact versions that are not in the cache are downloaded.
+
+**Filling a cache.** Run the class's setup with `--download-only <dir>` to download everything it
+needs into `<dir>` instead of installing it, then copy `<dir>` to `_install-cache` on the all drive:
+
+```bash
+DevToolsManager setup --config class-3x.txt --download-only ./_install-cache
+DevToolsManager setup --config class-3x.txt --download-only ./_install-cache --platform all
+```
+
+- `--platform linux-x64,win-x64` is the default; `all` adds `linux-arm64` and `win-arm64`.
+- Running it again adds to the cache: files already in it are not downloaded again. Both
+  `--dry-run` and setup blocks (`download-only <dir>`) work.
+- What it fills:
+  - **.NET SDKs, JetBrains IDEs, VS Code and Node.js**: archives per platform.
+  - **.NET tools**: `.nupkg` files.
+  - **npm packages and pi**: an npm cache with all their dependencies. This needs Node.js: the
+    managed one, or the one put into the same cache, so list `node` in the setup.
+  - **VS Code extensions**: the `.vsix` per platform, plus their dependencies and extension-pack
+    members.
+- JetBrains plugins and database drivers are not cached; the IDE downloads them.
+
+**Finding the cache**, first match wins:
+
+1. `--install-cache <dir>`, or an `install-cache <dir>` line in a setup block.
+2. `DEVTOOLS_MANAGER_INSTALL_CACHE=<dir>`; `none` turns the install cache off.
+3. `_install-cache` on the all drive:
+   - `DEVTOOLS_MANAGER_ALL_DRIVE=<dir>`, if set.
+   - Otherwise the first existing location configured in `AllDrive.cs` for the OS.
+   - Otherwise a mounted network share named after the user: the user name without its trailing
+     digits plus `all` (`ab3x01` → `ab3xall`). On Windows this is a mapped drive whose UNC path
+     ends in `\ab3xall`. On Linux it is a CIFS/NFS mount or a GNOME (gvfs) mount of that share.
+
+`DevToolsManager status` and every setup run print which cache is used.
+
 ## Offline installs (sideloading)
 
 Archives placed next to the executable or in the data directory's `sideload/` (.NET) or

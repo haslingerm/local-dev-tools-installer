@@ -50,6 +50,18 @@ internal static partial class WindowsNative
     private static partial int CoCreateInstance(
         in Guid rclsid, IntPtr pUnkOuter, uint dwClsContext, in Guid riid, out IntPtr ppv);
 
+    [LibraryImport("mpr.dll", EntryPoint = "WNetGetConnectionW", StringMarshalling = StringMarshalling.Utf16)]
+    private static unsafe partial int WNetGetConnection(string localName, char* remoteName, ref int length);
+
+    /// <summary>The UNC path a drive letter (<c>"Z:"</c>) is mapped to, or <c>null</c> when it is not a network drive.</summary>
+    public static unsafe string? MappedDriveRemoteName(string drive)
+    {
+        const int Capacity = 1024;
+        var buffer = stackalloc char[Capacity];
+        var length = Capacity;
+        return WNetGetConnection(drive, buffer, ref length) == 0 ? new string(buffer) : null;
+    }
+
     /// <summary>Tells running applications (Explorer, new shells) that the user environment changed.</summary>
     public static void BroadcastSettingChange()
     {
